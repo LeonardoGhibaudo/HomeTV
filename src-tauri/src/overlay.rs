@@ -22,6 +22,56 @@ pub struct RunningAppEntry {
     pub started_at_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayKind {
+    ControlCenter,
+    Switcher,
+    VolumeHud,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OverlayShowEvent {
+    pub kind: OverlayKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioState>,
+}
+
+/// Computes floating overlay window geometry `(x, y, width, height)` for the target monitor size
+/// so Control Center, App Switcher, and Volume HUD float cleanly over YouTube / Jellyfin without
+/// hiding the entire video.
+pub fn compute_overlay_geometry(
+    kind: OverlayKind,
+    screen_w: u32,
+    screen_h: u32,
+) -> (i32, i32, u32, u32) {
+    let sw = screen_w.max(640);
+    let sh = screen_h.max(480);
+    match kind {
+        OverlayKind::ControlCenter => {
+            let w = 440u32.min(sw.saturating_sub(32));
+            let h = sh.saturating_sub(56).min(1000).max(420);
+            let x = (sw.saturating_sub(w + 24)) as i32;
+            let y = ((sh.saturating_sub(h)) / 2) as i32;
+            (x, y, w, h)
+        }
+        OverlayKind::Switcher => {
+            let w = 1040u32.min(sw.saturating_sub(80));
+            let h = 560u32.min(sh.saturating_sub(100));
+            let x = ((sw.saturating_sub(w)) / 2) as i32;
+            let y = ((sh.saturating_sub(h)) / 2) as i32;
+            (x, y, w, h)
+        }
+        OverlayKind::VolumeHud => {
+            let w = 520u32.min(sw.saturating_sub(48));
+            let h = 92u32;
+            let x = ((sw.saturating_sub(w)) / 2) as i32;
+            let y = 24i32;
+            (x, y, w, h)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GlobalActionEvent {
     pub action: String, // "home" | "control_center" | "switcher" | "volume" | "mute"
@@ -640,5 +690,25 @@ mod tests {
         );
         assert_eq!(format_wmctrl_window_id("bad;id"), None);
         assert_eq!(format_wmctrl_window_id(""), None);
+    }
+
+    #[test]
+    fn compute_overlay_geometry_fits_1080p_and_720p_cleanly() {
+        let (cx, cy, cw, ch) = compute_overlay_geometry(OverlayKind::ControlCenter, 1920, 1080);
+        assert_eq!(cw, 440);
+        assert_eq!(cx, 1920 - 440 - 24);
+        assert!(cy >= 0 && ch <= 1024);
+
+        let (sx, sy, sw, sh) = compute_overlay_geometry(OverlayKind::Switcher, 1920, 1080);
+        assert_eq!(sw, 1040);
+        assert_eq!(sx, (1920 - 1040) / 2);
+        assert_eq!(sh, 560);
+        assert!(sy > 0);
+
+        let (vx, vy, vw, vh) = compute_overlay_geometry(OverlayKind::VolumeHud, 1280, 720);
+        assert_eq!(vw, 520);
+        assert_eq!(vh, 92);
+        assert_eq!(vx, (1280 - 520) / 2);
+        assert_eq!(vy, 24);
     }
 }

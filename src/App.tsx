@@ -1492,10 +1492,22 @@ export const App: React.FC = () => {
             case "nav_right":
               fireKey("ArrowRight");
               break;
-            case "select":
+            case "select": {
               playUiSound("select");
-              fireKey("Enter");
+              const activeEl = document.activeElement as HTMLElement | null;
+              if (
+                activeEl &&
+                activeEl !== document.body &&
+                (activeEl.tagName === "BUTTON" ||
+                  activeEl.getAttribute("role") === "tab" ||
+                  activeEl.hasAttribute("data-nav-item"))
+              ) {
+                activeEl.click();
+              } else {
+                fireKey("Enter");
+              }
               break;
+            }
             case "back":
               playUiSound("back");
               fireKey("Escape");

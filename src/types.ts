@@ -659,6 +659,29 @@ export interface DesktopIntegrationResult {
   message: string;
 }
 
+export interface DisplayState {
+  available: boolean;
+  output?: string;
+  brightness_percent: number;
+  night_mode: boolean;
+}
+
+export interface NowPlayingState {
+  available: boolean;
+  playing: boolean;
+  status: string;
+  title: string;
+  artist: string;
+  player: string;
+}
+
+export type OverlayKind = "control_center" | "switcher" | "volume_hud";
+
+export interface OverlayShowEvent {
+  kind: OverlayKind;
+  audio?: AudioState;
+}
+
 export const SMART_TV_USER_AGENT =
   "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36";
 

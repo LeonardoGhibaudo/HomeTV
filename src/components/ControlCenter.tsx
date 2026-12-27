@@ -2,18 +2,24 @@ import React, { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import {
   getAudioState,
+  getDisplayState,
   getLanInfo,
+  getNowPlaying,
+  mediaControl,
   performPowerAction,
   setAudioSink,
   setAudioVolume,
+  setDisplayState,
   toggleAudioMute,
 } from "../lib/tauri";
 import {
   AppSettings,
   AudioState,
   CasaServiceStatus,
+  DisplayState,
   GlassQuality,
   LanInfo,
+  NowPlayingState,
   PowerAction,
   RemoteServerStatus,
   RunningAppEntry,
@@ -126,6 +132,8 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
       typeof document !== "undefined" ? Boolean(document.fullscreenElement) : false
     );
     const [audio, setAudio] = useState<AudioState | null>(null);
+    const [display, setDisplay] = useState<DisplayState | null>(null);
+    const [nowPlaying, setNowPlaying] = useState<NowPlayingState | null>(null);
     const [lanInfo, setLanInfo] = useState<LanInfo | null>(null);
     const [showRemoteQr, setShowRemoteQr] = useState(false);
     const [pendingPower, setPendingPower] = useState<PowerAction | null>(null);
@@ -141,6 +149,8 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
       setNow(new Date());
       setIsFullscreen(Boolean(document.fullscreenElement));
       void getAudioState().then(setAudio).catch(() => {});
+      void getDisplayState().then(setDisplay).catch(() => {});
+      void getNowPlaying().then(setNowPlaying).catch(() => {});
       void getLanInfo().then(setLanInfo).catch(() => {});
       const clockTimer = window.setInterval(() => setNow(new Date()), 15000);
       const onFsChange = () =>
@@ -356,6 +366,109 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                   +
                 </button>
               </div>
+            </div>
+
+            {/* v1.3 Now Playing (MPRIS / playerctl) */}
+            {nowPlaying?.available && (
+              <div className="rounded-2xl bg-white/[0.05] border border-white/12 p-3.5 space-y-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-sky-300">
+                  {nowPlaying.playing ? "▶ In riproduzione" : "⏸ In pausa"} ·{" "}
+                  {nowPlaying.player || "Media"}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white truncate">
+                    {nowPlaying.title}
+                  </div>
+                  {nowPlaying.artist && (
+                    <div className="text-xs text-white/55 truncate">
+                      {nowPlaying.artist}
+                    </div>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    data-nav-item=""
+                    onClick={() =>
+                      void mediaControl("previous").then(setNowPlaying).catch(() => {})
+                    }
+                    className="tv-pill-btn py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    ⏮ Prec
+                  </button>
+                  <button
+                    type="button"
+                    data-nav-item=""
+                    onClick={() =>
+                      void mediaControl("play_pause").then(setNowPlaying).catch(() => {})
+                    }
+                    className="tv-pill-btn tv-active-light py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    {nowPlaying.playing ? "⏸ Pausa" : "▶ Play"}
+                  </button>
+                  <button
+                    type="button"
+                    data-nav-item=""
+                    onClick={() =>
+                      void mediaControl("next").then(setNowPlaying).catch(() => {})
+                    }
+                    className="tv-pill-btn py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    ⏭ Succ
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* v1.3 Global Night Mode & Brightness (xrandr) */}
+            <div className="rounded-2xl bg-white/[0.05] border border-white/12 px-3.5 py-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-white">
+                    Luminosità Globale · {display?.brightness_percent ?? 100}%
+                  </div>
+                  <div className="text-[10px] text-white/50">
+                    xrandr · attivo anche su YouTube e Jellyfin
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-nav-item=""
+                  onClick={() =>
+                    void setDisplayState(
+                      display?.brightness_percent ?? 100,
+                      !(display?.night_mode ?? false)
+                    )
+                      .then(setDisplay)
+                      .catch((err) => onNotify?.(String(err), true))
+                  }
+                  className={`tv-pill-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer shrink-0 ${
+                    display?.night_mode
+                      ? "bg-amber-400/25 border-amber-300/50 text-amber-100"
+                      : "bg-white/10 border-white/15 text-white/80"
+                  }`}
+                >
+                  🌙 Notte: {display?.night_mode ? "On" : "Off"}
+                </button>
+              </div>
+              <input
+                type="range"
+                data-nav-item=""
+                min={35}
+                max={100}
+                step={5}
+                value={display?.brightness_percent ?? 100}
+                onChange={(e) =>
+                  void setDisplayState(
+                    Number(e.target.value),
+                    Boolean(display?.night_mode)
+                  )
+                    .then(setDisplay)
+                    .catch((err) => onNotify?.(String(err), true))
+                }
+                aria-label="Luminosità schermo globale"
+                className="w-full accent-amber-300 cursor-pointer"
+              />
             </div>
 
             {/* Quick Control Tiles */}

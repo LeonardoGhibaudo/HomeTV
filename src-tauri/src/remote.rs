@@ -1,7 +1,8 @@
 use crate::apps::load_or_init_apps;
 use crate::hardware::{
-    detect_lan_ipv4, get_audio_state_blocking, set_audio_volume_blocking,
-    toggle_audio_mute_blocking,
+    detect_lan_ipv4, get_audio_state_blocking, get_display_state_blocking,
+    get_now_playing_blocking, set_audio_sink_blocking, set_audio_volume_blocking,
+    set_display_state_blocking, toggle_audio_mute_blocking,
 };
 use crate::system::find_in_path;
 #[cfg(target_os = "linux")]
@@ -166,6 +167,41 @@ pub fn map_action_to_xdotool_args(action: &str, value: Option<&str>) -> Result<V
         "media_next" => Some("XF86AudioNext"),
         "media_prev" => Some("XF86AudioPrev"),
         "fullscreen_toggle" => Some("f"),
+        "mouse_click" => {
+            return Ok(vec!["click".to_string(), "1".to_string()]);
+        }
+        "mouse_right_click" => {
+            return Ok(vec!["click".to_string(), "3".to_string()]);
+        }
+        "mouse_scroll" => {
+            let btn = match value.unwrap_or("down").trim() {
+                "up" => "4",
+                _ => "5",
+            };
+            return Ok(vec!["click".to_string(), btn.to_string()]);
+        }
+        "mouse_move" => {
+            let raw = value.unwrap_or("");
+            let Some((xs, ys)) = raw.split_once(',') else {
+                return Err("Coordinate mouse_move non valide (atteso 'dx,dy').".to_string());
+            };
+            let dx = xs
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| "dx mouse_move non valido.".to_string())?
+                .clamp(-300, 300);
+            let dy = ys
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| "dy mouse_move non valido.".to_string())?
+                .clamp(-300, 300);
+            return Ok(vec![
+                "mousemove_relative".to_string(),
+                "--".to_string(),
+                dx.to_string(),
+                dy.to_string(),
+            ]);
+        }
         "type_text" => {
             let raw = value.unwrap_or("");
             let cleaned: String = raw
@@ -218,6 +254,10 @@ pub fn is_external_forwardable_action(action: &str) -> bool {
             | "media_next"
             | "media_prev"
             | "fullscreen_toggle"
+            | "mouse_move"
+            | "mouse_click"
+            | "mouse_right_click"
+            | "mouse_scroll"
     )
 }
 
@@ -238,7 +278,16 @@ pub fn is_launcher_only_action(action: &str) -> bool {
 pub fn is_allowed_remote_action(action: &str) -> bool {
     is_external_forwardable_action(action)
         || is_launcher_only_action(action)
-        || matches!(action, "volume_up" | "volume_down" | "volume_mute")
+        || matches!(
+            action,
+            "volume_up"
+                | "volume_down"
+                | "volume_mute"
+                | "volume_set"
+                | "set_audio_sink"
+                | "display_brightness"
+                | "night_mode_toggle"
+        )
 }
 
 /// Routes a validated remote command to host audio, active external app, or HomeTV launcher.
@@ -280,6 +329,84 @@ where
                 ok: true,
                 target: RemoteDispatchTarget::Audio,
                 error: None,
+            }
+        }
+        "volume_set" => {
+            let Some(pct) = cmd
+                .value
+                .as_deref()
+                .and_then(|v| v.trim().parse::<u8>().ok())
+            else {
+                return RemoteDispatchOutcome {
+                    ok: false,
+                    target: RemoteDispatchTarget::Audio,
+                    error: Some("Valore volume non valido (0-100).".to_string()),
+                };
+            };
+            let _ = set_audio_volume_blocking(pct.min(100));
+            on_launcher_command(cmd);
+            RemoteDispatchOutcome {
+                ok: true,
+                target: RemoteDispatchTarget::Audio,
+                error: None,
+            }
+        }
+        "set_audio_sink" => {
+            let sink = cmd.value.as_deref().unwrap_or("").trim();
+            match set_audio_sink_blocking(sink) {
+                Ok(_) => RemoteDispatchOutcome {
+                    ok: true,
+                    target: RemoteDispatchTarget::Audio,
+                    error: None,
+                },
+                Err(err) => RemoteDispatchOutcome {
+                    ok: false,
+                    target: RemoteDispatchTarget::Audio,
+                    error: Some(err),
+                },
+            }
+        }
+        "display_brightness" => {
+            let Some(pct) = cmd
+                .value
+                .as_deref()
+                .and_then(|v| v.trim().parse::<u8>().ok())
+            else {
+                return RemoteDispatchOutcome {
+                    ok: false,
+                    target: RemoteDispatchTarget::Audio,
+                    error: Some("Valore luminosità non valido (35-100).".to_string()),
+                };
+            };
+            let cur = get_display_state_blocking();
+            let _ = set_display_state_blocking(pct.clamp(35, 100), cur.night_mode);
+            RemoteDispatchOutcome {
+                ok: true,
+                target: RemoteDispatchTarget::Audio,
+                error: None,
+            }
+        }
+        "night_mode_toggle" => {
+            let cur = get_display_state_blocking();
+            let _ = set_display_state_blocking(cur.brightness_percent, !cur.night_mode);
+            RemoteDispatchOutcome {
+                ok: true,
+                target: RemoteDispatchTarget::Audio,
+                error: None,
+            }
+        }
+        action if matches!(action, "mouse_move" | "mouse_click" | "mouse_right_click" | "mouse_scroll") => {
+            match external_dispatcher.dispatch_external(&cmd) {
+                Ok(()) => RemoteDispatchOutcome {
+                    ok: true,
+                    target: RemoteDispatchTarget::External,
+                    error: None,
+                },
+                Err(err) => RemoteDispatchOutcome {
+                    ok: false,
+                    target: RemoteDispatchTarget::External,
+                    error: Some(err),
+                },
             }
         }
         action if is_external_forwardable_action(action) && !is_launcher_focused() => {
@@ -670,6 +797,8 @@ fn handle_http_connection<F, G>(
             }
             let apps = load_or_init_apps(apps_path).unwrap_or_default();
             let audio = get_audio_state_blocking();
+            let display = get_display_state_blocking();
+            let now_playing = get_now_playing_blocking();
             let launcher_focused = is_launcher_focused();
             let payload = serde_json::json!({
                 "apps": apps.iter().map(|a| serde_json::json!({
@@ -678,6 +807,8 @@ fn handle_http_connection<F, G>(
                     "accent": a.accent
                 })).collect::<Vec<_>>(),
                 "audio": audio,
+                "display": display,
+                "now_playing": now_playing,
                 "pin_required": !expected_pin.is_empty(),
                 "target_mode": if launcher_focused { "launcher" } else { "external" },
                 "xdotool_available": find_in_path("xdotool").is_some()
@@ -780,25 +911,27 @@ const REMOTE_HTML: &str = r#"<!doctype html>
 <html lang="it">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
 <title>HomeTV Remote</title>
 <style>
   :root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,sans-serif;}
-  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
-  body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#141d34 0%,#070911 65%);color:#fff;padding:18px 16px 32px;display:flex;flex-direction:column;gap:14px;max-width:440px;margin-inline:auto;}
-  .glass{background:linear-gradient(135deg,rgba(255,255,255,.14),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.18);border-radius:24px;box-shadow:inset 0 1px 1px rgba(255,255,255,.3),0 14px 32px rgba(0,0,0,.45);}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;}
+  html,body{touch-action:manipulation;overscroll-behavior:none;-webkit-text-size-adjust:100%;user-select:none;-webkit-user-select:none;}
+  body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#141d34 0%,#070911 65%);color:#fff;padding:18px 16px 32px;display:flex;flex-direction:column;gap:14px;max-width:440px;margin-inline:auto;overflow-x:hidden;}
+  .glass{background:linear-gradient(135deg,rgba(255,255,255,.14),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.18);border-radius:24px;box-shadow:inset 0 1px 1px rgba(255,255,255,.3),0 14px 32px rgba(0,0,0,.45);touch-action:manipulation;}
   header{display:flex;align-items:center;justify-content:space-between;padding:4px 4px 0;}
   h1{font-size:18px;letter-spacing:.14em;text-transform:uppercase;margin:0;opacity:.92;}
   .badge{font-size:11px;padding:5px 10px;border-radius:99px;background:rgba(56,189,248,.18);border:1px solid rgba(56,189,248,.35);color:#bae6fd;}
   .badge.ext{background:rgba(16,185,129,.2);border-color:rgba(52,211,153,.4);color:#a7f3d0;}
-  .dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:16px;}
-  button{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#fff;border-radius:18px;font-size:15px;font-weight:600;padding:14px 10px;cursor:pointer;transition:transform .12s ease,background .12s ease;}
+  .dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:16px;touch-action:manipulation;}
+  button{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#fff;border-radius:18px;font-size:15px;font-weight:600;padding:14px 10px;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:transform .12s ease,background .12s ease;}
   button:active{transform:scale(.94);background:rgba(255,255,255,.22);}
   .ok{background:#fff;color:#000;border-color:#fff;border-radius:50%;aspect-ratio:1/1;font-size:16px;}
   .row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;}
   .row-2{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;}
   .text-form{display:flex;gap:8px;padding:12px;}
-  input{flex:1;background:rgba(0,0,0,.38);border:1px solid rgba(255,255,255,.18);border-radius:14px;color:#fff;padding:11px 13px;font-size:14px;outline:none;}
+  input[type="text"]{flex:1;background:rgba(0,0,0,.38);border:1px solid rgba(255,255,255,.18);border-radius:14px;color:#fff;padding:11px 13px;font-size:16px;outline:none;user-select:text;-webkit-user-select:text;touch-action:manipulation;}
+  input[type="range"]{touch-action:pan-x;}
   .apps{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;padding:12px;}
   .app-btn{text-align:left;padding:13px 14px;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .sec{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:rgba(255,255,255,.55);padding:0 6px;}
@@ -835,10 +968,54 @@ const REMOTE_HTML: &str = r#"<!doctype html>
     <button onclick="send('media_next')">⏭ Succ</button>
   </div>
 
-  <div class="row">
-    <button onclick="send('volume_down')">Vol −</button>
-    <button onclick="send('volume_mute')">Muto</button>
-    <button onclick="send('volume_up')">Vol +</button>
+  <!-- Now Playing banner (shown when MPRIS/playerctl reports active media) -->
+  <div class="glass" id="np-box" style="display:none;padding:12px 14px;">
+    <div style="font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#7dd3fc;margin-bottom:2px;" id="np-player">In riproduzione</div>
+    <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="np-title"></div>
+    <div style="font-size:12px;color:rgba(255,255,255,.6);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="np-artist"></div>
+  </div>
+
+  <!-- v1.3 Live Volume Slider + Mute + Sinks -->
+  <div class="glass" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+      <span style="font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.65);">Volume TV</span>
+      <span style="font-family:ui-monospace,monospace;font-size:13px;font-weight:700;" id="vol-label">50%</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button onclick="send('volume_mute')" id="mute-btn" style="padding:10px 12px;border-radius:14px;font-size:13px;">Muto</button>
+      <input id="vol-slider" type="range" min="0" max="100" step="2" value="50" oninput="onVolSlide(this.value)" style="flex:1;accent-color:#38bdf8;height:6px;padding:0;border:none;background:transparent;" />
+    </div>
+    <div id="sinks-row" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+  </div>
+
+  <!-- v1.3 Night Mode & Global Brightness -->
+  <div class="glass" style="padding:12px 16px;display:flex;flex-direction:column;gap:8px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+      <span style="font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.65);">Display · <span id="bri-label">100%</span></span>
+      <button onclick="toggleNight()" id="night-btn" style="padding:6px 12px;border-radius:99px;font-size:12px;">🌙 Notte: Off</button>
+    </div>
+    <input id="bri-slider" type="range" min="35" max="100" step="5" value="100" oninput="onBriSlide(this.value)" style="width:100%;accent-color:#fbbf24;height:6px;padding:0;border:none;background:transparent;" />
+  </div>
+
+  <!-- v1.3 Collapsible Virtual Touchpad -->
+  <div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;">
+      <span style="font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.65);">Touchpad Mouse</span>
+      <button onclick="togglePad()" id="pad-toggle" style="padding:6px 12px;border-radius:99px;font-size:12px;">Apri</button>
+    </div>
+    <div id="pad-wrap" style="display:none;flex-direction:column;gap:8px;">
+      <div id="touchpad" style="height:150px;border-radius:16px;background:rgba(0,0,0,.42);border:1px dashed rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.45);font-size:12px;touch-action:none;user-select:none;">
+        Trascina per muovere · Tocca per click
+      </div>
+      <div class="row">
+        <button onclick="send('mouse_click')" style="padding:10px 8px;font-size:13px;">Click Sx</button>
+        <button onclick="send('mouse_right_click')" style="padding:10px 8px;font-size:13px;">Click Dx</button>
+        <div style="display:flex;gap:6px;">
+          <button onclick="send('mouse_scroll','up')" style="flex:1;padding:10px 4px;font-size:13px;">↑</button>
+          <button onclick="send('mouse_scroll','down')" style="flex:1;padding:10px 4px;font-size:13px;">↓</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div class="row-2">
@@ -856,9 +1033,31 @@ const REMOTE_HTML: &str = r#"<!doctype html>
   <div id="err"></div>
 
 <script>
+// Prevent pinch-zoom and double-tap zoom on iOS Safari & Android Chrome
+document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('touchstart', (e) => {
+  if (e.touches && e.touches.length > 1) e.preventDefault();
+}, { passive: false });
+let lastTapEnd = 0;
+document.addEventListener('touchend', (e) => {
+  const now = Date.now();
+  if (now - lastTapEnd <= 280 && e.target && e.target.tagName !== 'INPUT') {
+    e.preventDefault();
+    if (e.target.closest && e.target.closest('button')) {
+      e.target.closest('button').click();
+    }
+  }
+  lastTapEnd = now;
+}, { passive: false });
+
 const params = new URLSearchParams(location.search);
 let pin = params.get('pin') || localStorage.getItem('hometv_remote_pin') || '';
 if (pin) localStorage.setItem('hometv_remote_pin', pin);
+let volTimer = null;
+let briTimer = null;
+let nightActive = false;
 
 function updateTargetBadge(mode) {
   const el = document.getElementById('status');
@@ -870,6 +1069,60 @@ function updateTargetBadge(mode) {
     el.classList.remove('ext');
   }
 }
+
+function onVolSlide(val) {
+  document.getElementById('vol-label').textContent = val + '%';
+  if (volTimer) clearTimeout(volTimer);
+  volTimer = setTimeout(() => send('volume_set', String(val)), 75);
+}
+
+function onBriSlide(val) {
+  document.getElementById('bri-label').textContent = val + '%';
+  if (briTimer) clearTimeout(briTimer);
+  briTimer = setTimeout(() => send('display_brightness', String(val)), 90);
+}
+
+async function toggleNight() {
+  nightActive = !nightActive;
+  document.getElementById('night-btn').textContent = nightActive ? '🌙 Notte: On' : '🌙 Notte: Off';
+  await send('night_mode_toggle');
+}
+
+function togglePad() {
+  const wrap = document.getElementById('pad-wrap');
+  const btn = document.getElementById('pad-toggle');
+  const open = wrap.style.display === 'none';
+  wrap.style.display = open ? 'flex' : 'none';
+  btn.textContent = open ? 'Chiudi' : 'Apri';
+}
+
+(function initTouchpad() {
+  const pad = document.getElementById('touchpad');
+  if (!pad) return;
+  let lastX = 0, lastY = 0, moved = false, accX = 0, accY = 0, moveTimer = null;
+  const flush = () => {
+    moveTimer = null;
+    const dx = Math.round(accX), dy = Math.round(accY);
+    accX = 0; accY = 0;
+    if (dx !== 0 || dy !== 0) send('mouse_move', dx + ',' + dy);
+  };
+  pad.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    lastX = t.clientX; lastY = t.clientY; moved = false;
+  }, { passive: true });
+  pad.addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    const dx = (t.clientX - lastX) * 1.9;
+    const dy = (t.clientY - lastY) * 1.9;
+    lastX = t.clientX; lastY = t.clientY;
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) moved = true;
+    accX += dx; accY += dy;
+    if (!moveTimer) moveTimer = setTimeout(flush, 45);
+  }, { passive: true });
+  pad.addEventListener('touchend', () => {
+    if (!moved) send('mouse_click');
+  });
+})();
 
 async function api(path, opts = {}) {
   const headers = Object.assign({'Content-Type':'application/json'}, opts.headers || {});
@@ -925,6 +1178,33 @@ async function loadState() {
   try {
     const data = await api('/api/state');
     if (data.target_mode) updateTargetBadge(data.target_mode);
+    if (data.audio) {
+      const v = Math.min(100, Math.max(0, data.audio.volume_percent || 0));
+      document.getElementById('vol-slider').value = v;
+      document.getElementById('vol-label').textContent = data.audio.muted ? 'Muto' : (v + '%');
+      const sinksRow = document.getElementById('sinks-row');
+      sinksRow.innerHTML = '';
+      (data.audio.sinks || []).forEach(s => {
+        const sb = document.createElement('button');
+        sb.textContent = s.label;
+        sb.style.cssText = 'padding:5px 10px;border-radius:99px;font-size:11px;' + (s.is_default ? 'background:#fff;color:#000;' : '');
+        sb.onclick = () => send('set_audio_sink', s.name).then(loadState);
+        sinksRow.appendChild(sb);
+      });
+    }
+    if (data.display) {
+      const b = Math.min(100, Math.max(35, data.display.brightness_percent || 100));
+      document.getElementById('bri-slider').value = b;
+      document.getElementById('bri-label').textContent = b + '%';
+      nightActive = !!data.display.night_mode;
+      document.getElementById('night-btn').textContent = nightActive ? '🌙 Notte: On' : '🌙 Notte: Off';
+    }
+    if (data.now_playing && data.now_playing.available && data.now_playing.title) {
+      document.getElementById('np-box').style.display = 'block';
+      document.getElementById('np-player').textContent = (data.now_playing.playing ? '▶ ' : '⏸ ') + (data.now_playing.player || 'Media');
+      document.getElementById('np-title').textContent = data.now_playing.title;
+      document.getElementById('np-artist').textContent = data.now_playing.artist || '';
+    }
     const box = document.getElementById('apps');
     box.innerHTML = '';
     (data.apps || []).forEach(app => {
@@ -1266,5 +1546,76 @@ mod tests {
         assert!(r2.contains("finestra esterna"));
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn v13_touchpad_volume_set_and_display_actions_work() {
+        assert!(is_allowed_remote_action("volume_set"));
+        assert!(is_allowed_remote_action("set_audio_sink"));
+        assert!(is_allowed_remote_action("display_brightness"));
+        assert!(is_allowed_remote_action("night_mode_toggle"));
+        assert!(is_allowed_remote_action("mouse_move"));
+        assert!(is_allowed_remote_action("mouse_click"));
+        assert!(is_allowed_remote_action("mouse_right_click"));
+        assert!(is_allowed_remote_action("mouse_scroll"));
+
+        assert_eq!(
+            map_action_to_xdotool_args("mouse_move", Some("420,-500")).unwrap(),
+            vec!["mousemove_relative", "--", "300", "-300"]
+        );
+        assert!(map_action_to_xdotool_args("mouse_move", Some("bad")).is_err());
+        assert_eq!(
+            map_action_to_xdotool_args("mouse_click", None).unwrap(),
+            vec!["click", "1"]
+        );
+        assert_eq!(
+            map_action_to_xdotool_args("mouse_right_click", None).unwrap(),
+            vec!["click", "3"]
+        );
+        assert_eq!(
+            map_action_to_xdotool_args("mouse_scroll", Some("up")).unwrap(),
+            vec!["click", "4"]
+        );
+        assert_eq!(
+            map_action_to_xdotool_args("mouse_scroll", Some("down")).unwrap(),
+            vec!["click", "5"]
+        );
+
+        let ext = MockExternalDispatcher::ok();
+        let bad_vol = dispatch_remote_command(
+            RemoteCommandPayload {
+                action: "volume_set".to_string(),
+                value: Some("abc".to_string()),
+            },
+            &|| false,
+            &ext,
+            &|_| {},
+        );
+        assert!(!bad_vol.ok);
+
+        let ok_vol = dispatch_remote_command(
+            RemoteCommandPayload {
+                action: "volume_set".to_string(),
+                value: Some("65".to_string()),
+            },
+            &|| false,
+            &ext,
+            &|_| {},
+        );
+        assert!(ok_vol.ok);
+        assert_eq!(ok_vol.target, RemoteDispatchTarget::Audio);
+
+        let ok_pad = dispatch_remote_command(
+            RemoteCommandPayload {
+                action: "mouse_move".to_string(),
+                value: Some("12,-8".to_string()),
+            },
+            &|| true,
+            &ext,
+            &|_| {},
+        );
+        assert!(ok_pad.ok);
+        assert_eq!(ok_pad.target, RemoteDispatchTarget::External);
+        assert_eq!(ext.recorded.lock().unwrap().len(), 1);
     }
 }

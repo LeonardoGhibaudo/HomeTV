@@ -2183,7 +2183,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-semibold text-white">
                           Versione attuale: v
-                          {updateInfo?.current_version || "1.1.2"}
+                          {updateInfo?.current_version || "1.3.0"}
                         </span>
                         {updateInfo && !updateInfo.update_available && (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-100 text-[11px] font-medium">

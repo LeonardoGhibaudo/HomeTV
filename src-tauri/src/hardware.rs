@@ -3,6 +3,29 @@ use serde::{Deserialize, Serialize};
 use std::env;
 use std::net::UdpSocket;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+static DISPLAY_BRIGHTNESS_CACHE: AtomicU8 = AtomicU8::new(100);
+static DISPLAY_NIGHT_MODE_CACHE: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DisplayState {
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    pub brightness_percent: u8,
+    pub night_mode: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NowPlayingState {
+    pub available: bool,
+    pub playing: bool,
+    pub status: String,
+    pub title: String,
+    pub artist: String,
+    pub player: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AudioSink {
@@ -354,6 +377,233 @@ pub fn get_lan_info_blocking() -> LanInfo {
     LanInfo { ip, hostname }
 }
 
+/// Parses `xrandr --query` stdout and returns the first connected output name (preferring `primary`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn parse_xrandr_connected_output(stdout: &str) -> Option<String> {
+    let mut first_connected: Option<String> = None;
+    for line in stdout.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(name) = parts.next() else {
+            continue;
+        };
+        let Some(state) = parts.next() else {
+            continue;
+        };
+        if state != "connected" {
+            continue;
+        }
+        if !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            continue;
+        }
+        if parts.next() == Some("primary") {
+            return Some(name.to_string());
+        }
+        if first_connected.is_none() {
+            first_connected = Some(name.to_string());
+        }
+    }
+    first_connected
+}
+
+/// Builds shell-free `xrandr` arguments for brightness (35%..100%) and optional warm Night Mode gamma.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn build_xrandr_args(output: &str, brightness_percent: u8, night_mode: bool) -> Vec<String> {
+    let clamped = brightness_percent.clamp(35, 100);
+    let brightness_val = format!("{:.2}", f64::from(clamped) / 100.0);
+    let gamma_val = if night_mode {
+        "1.0:0.88:0.72"
+    } else {
+        "1.0:1.0:1.0"
+    };
+    vec![
+        "--output".to_string(),
+        output.to_string(),
+        "--brightness".to_string(),
+        brightness_val,
+        "--gamma".to_string(),
+        gamma_val.to_string(),
+    ]
+}
+
+fn detect_xrandr_output() -> Option<String> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        return None;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let display = env::var("DISPLAY")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| ":0".to_string());
+        let out = crate::system::system_command("xrandr")
+            .env("DISPLAY", &display)
+            .arg("--query")
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        parse_xrandr_connected_output(&String::from_utf8_lossy(&out.stdout))
+    }
+}
+
+pub fn get_display_state_blocking() -> DisplayState {
+    let output = detect_xrandr_output();
+    DisplayState {
+        available: output.is_some(),
+        output,
+        brightness_percent: DISPLAY_BRIGHTNESS_CACHE.load(Ordering::SeqCst),
+        night_mode: DISPLAY_NIGHT_MODE_CACHE.load(Ordering::SeqCst),
+    }
+}
+
+pub fn set_display_state_blocking(
+    brightness_percent: u8,
+    night_mode: bool,
+) -> Result<DisplayState, String> {
+    let clamped = brightness_percent.clamp(35, 100);
+    DISPLAY_BRIGHTNESS_CACHE.store(clamped, Ordering::SeqCst);
+    DISPLAY_NIGHT_MODE_CACHE.store(night_mode, Ordering::SeqCst);
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        return Ok(DisplayState {
+            available: false,
+            output: None,
+            brightness_percent: clamped,
+            night_mode,
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let Some(output) = detect_xrandr_output() else {
+            return Err(
+                "Nessuna uscita video X11 rilevata (verifica che 'xrandr' / 'x11-xserver-utils' sia installato)."
+                    .to_string(),
+            );
+        };
+        let display = env::var("DISPLAY")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| ":0".to_string());
+        let args = build_xrandr_args(&output, clamped, night_mode);
+        let status = crate::system::system_command("xrandr")
+            .env("DISPLAY", &display)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| format!("Errore esecuzione xrandr: {e}"))?;
+        if !status.success() {
+            return Err("xrandr non ha potuto applicare luminosità/Modalità Notte.".to_string());
+        }
+        Ok(DisplayState {
+            available: true,
+            output: Some(output),
+            brightness_percent: clamped,
+            night_mode,
+        })
+    }
+}
+
+/// Parses tab-separated `playerctl metadata --format '{{status}}\t{{playerName}}\t{{title}}\t{{artist}}'` output.
+pub fn parse_playerctl_metadata(stdout: &str) -> Option<NowPlayingState> {
+    let line = stdout.lines().find(|l| !l.trim().is_empty())?;
+    let parts: Vec<&str> = line.split('\t').collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    let status = parts[0].trim();
+    let player = parts[1].trim();
+    let title = parts[2].trim();
+    let artist = parts.get(3).map(|s| s.trim()).unwrap_or("");
+    if title.is_empty() && player.is_empty() {
+        return None;
+    }
+    let playing = status.eq_ignore_ascii_case("playing");
+    Some(NowPlayingState {
+        available: true,
+        playing,
+        status: status.to_string(),
+        title: if title.is_empty() {
+            player.to_string()
+        } else {
+            title.to_string()
+        },
+        artist: artist.to_string(),
+        player: player.to_string(),
+    })
+}
+
+pub fn get_now_playing_blocking() -> NowPlayingState {
+    if let Some((true, out)) = run_cmd_stdout(
+        "playerctl",
+        &[
+            "metadata",
+            "--format",
+            "{{status}}\t{{playerName}}\t{{title}}\t{{artist}}",
+        ],
+    ) {
+        if let Some(parsed) = parse_playerctl_metadata(&out) {
+            return parsed;
+        }
+    }
+    NowPlayingState {
+        available: false,
+        playing: false,
+        status: "Stopped".to_string(),
+        title: String::new(),
+        artist: String::new(),
+        player: String::new(),
+    }
+}
+
+pub fn media_control_blocking(action: &str) -> Result<NowPlayingState, String> {
+    let verb = match action {
+        "play_pause" => "play-pause",
+        "next" | "media_next" => "next",
+        "previous" | "prev" | "media_prev" => "previous",
+        _ => return Err(format!("Comando media non supportato: {action}")),
+    };
+
+    let ok = run_cmd_stdout("playerctl", &[verb])
+        .map(|(s, _)| s)
+        .unwrap_or(false);
+
+    if !ok {
+        // Fallback to xdotool media key on Linux when playerctl/MPRIS is unavailable
+        #[cfg(target_os = "linux")]
+        {
+            let xkey = match verb {
+                "play-pause" => "XF86AudioPlay",
+                "next" => "XF86AudioNext",
+                _ => "XF86AudioPrev",
+            };
+            let display = env::var("DISPLAY")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| ":0".to_string());
+            let _ = crate::system::system_command("xdotool")
+                .env("DISPLAY", &display)
+                .args(["key", "--clearmodifiers", xkey])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+
+    Ok(get_now_playing_blocking())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,5 +640,38 @@ mod tests {
     fn set_audio_sink_rejects_shell_metacharacters() {
         assert!(set_audio_sink_blocking("bad; rm -rf /").is_err());
         assert!(set_audio_sink_blocking("   ").is_err());
+    }
+
+    #[test]
+    fn parse_xrandr_output_and_build_args_work() {
+        let sample = "Screen 0: minimum 320 x 200, current 1920 x 1080\nVGA-1 disconnected\nHDMI-1 connected primary 1920x1080+0+0\nDP-1 connected 1280x720+0+0\n";
+        assert_eq!(
+            parse_xrandr_connected_output(sample).as_deref(),
+            Some("HDMI-1")
+        );
+
+        let night_args = build_xrandr_args("HDMI-1", 65, true);
+        assert_eq!(
+            night_args,
+            vec!["--output", "HDMI-1", "--brightness", "0.65", "--gamma", "1.0:0.88:0.72"]
+        );
+
+        // Clamps low brightness to 35%
+        let clamped_args = build_xrandr_args("HDMI-1", 10, false);
+        assert_eq!(clamped_args[3], "0.35");
+        assert_eq!(clamped_args[5], "1.0:1.0:1.0");
+    }
+
+    #[test]
+    fn parse_playerctl_metadata_parses_playing_and_paused() {
+        let sample = "Playing\tchromium\tLo-Fi Beats to Relax\tLofi Girl\n";
+        let np = parse_playerctl_metadata(sample).expect("parses");
+        assert!(np.available);
+        assert!(np.playing);
+        assert_eq!(np.player, "chromium");
+        assert_eq!(np.title, "Lo-Fi Beats to Relax");
+        assert_eq!(np.artist, "Lofi Girl");
+
+        assert!(parse_playerctl_metadata("").is_none());
     }
 }

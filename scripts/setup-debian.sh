@@ -10,6 +10,7 @@ TEMPLATE_WD="${SCRIPT_DIR}/hometv-watchdog.sh"
 
 DRY_RUN=0
 WITH_POWER_SUDOERS=0
+WITH_COMPOSITOR=0
 TARGET_USER="${SUDO_USER:-${USER:-poro}}"
 APPIMAGE_PATH=""
 
@@ -24,6 +25,7 @@ Options:
   --user <name>         Target Linux user account (default: $SUDO_USER or $USER or poro)
   --appimage <path>     Path to HomeTV AppImage (default: /home/<user>/launcher.AppImage)
   --with-power-sudoers  Install /etc/sudoers.d/hometv-power for passwordless reboot/poweroff/suspend
+  --with-compositor     Also install lightweight picom (~8 MB RAM) for ARGB transparent overlays on Openbox
   -h, --help            Show this help message
 EOF
 }
@@ -46,6 +48,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --with-power-sudoers)
       WITH_POWER_SUDOERS=1
+      shift
+      ;;
+    --with-compositor)
+      WITH_COMPOSITOR=1
       shift
       ;;
     -h|--help)
@@ -170,11 +176,17 @@ PACKAGES=(
   curl
   xdotool
   wmctrl
+  playerctl
+  x11-xserver-utils
   "$AUDIO_PKG"
   alsa-utils
   "$BROWSER_PKG"
   fonts-dejavu-core
 )
+
+if [[ "$WITH_COMPOSITOR" -eq 1 ]]; then
+  PACKAGES+=(picom)
+fi
 
 # Deduplicate PACKAGES in case AUDIO_PKG == alsa-utils
 DEDUP_PACKAGES=()

@@ -33,16 +33,18 @@ use desktop::{
     DesktopImportInput,
 };
 use hardware::{
-    get_audio_state_blocking, get_lan_info_blocking, perform_power_action_blocking,
-    set_audio_sink_blocking, set_audio_volume_blocking, toggle_audio_mute_blocking, AudioState,
-    LanInfo, PowerAction, PowerActionResult,
+    get_audio_state_blocking, get_display_state_blocking, get_lan_info_blocking,
+    get_now_playing_blocking, media_control_blocking, perform_power_action_blocking,
+    set_audio_sink_blocking, set_audio_volume_blocking, set_display_state_blocking,
+    toggle_audio_mute_blocking, AudioState, DisplayState, LanInfo, NowPlayingState, PowerAction,
+    PowerActionResult,
 };
 use jellyfin::{fetch_jellyfin_shelf_blocking, JellyfinShelfData};
 use launcher::launch_app_entry_tracked;
 use overlay::{
-    capture_active_external_window, close_running_app_blocking, focus_running_app_blocking,
-    restore_external_window_focus, spawn_linux_global_gamepad_watcher, spawn_local_control_server,
-    GlobalActionEvent, RunningAppEntry,
+    capture_active_external_window, close_running_app_blocking, compute_overlay_geometry,
+    focus_running_app_blocking, restore_external_window_focus, spawn_linux_global_gamepad_watcher,
+    spawn_local_control_server, GlobalActionEvent, OverlayKind, OverlayShowEvent, RunningAppEntry,
 };
 use remote::{is_launcher_only_action, RemoteServerStatus};
 use resilience::{
@@ -58,7 +60,10 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use system::{probe_system_status_for_host, AppState, InstallerCapabilities, SystemStatus};
-use tauri::{AppHandle, Emitter, Manager, State, Window};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size, State, WebviewUrl,
+    WebviewWindowBuilder, Window,
+};
 use telemetry::{collect_system_insights_for_host, SystemInsights};
 use updater::{
     check_for_update_blocking, install_update_blocking, UpdateInfo, UpdateInstallResult,
@@ -717,6 +722,144 @@ async fn get_remote_status(state: State<'_, Arc<AppState>>) -> Result<RemoteServ
     .map_err(|e| format!("Errore stato telecomando LAN: {e}"))
 }
 
+#[tauri::command]
+async fn get_display_state() -> Result<DisplayState, String> {
+    tauri::async_runtime::spawn_blocking(get_display_state_blocking)
+        .await
+        .map_err(|e| format!("Errore lettura stato display: {e}"))
+}
+
+#[tauri::command]
+async fn set_display_state(
+    brightness_percent: u8,
+    night_mode: bool,
+) -> Result<DisplayState, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_display_state_blocking(brightness_percent, night_mode)
+    })
+    .await
+    .map_err(|e| format!("Errore impostazione display: {e}"))?
+}
+
+#[tauri::command]
+async fn get_now_playing() -> Result<NowPlayingState, String> {
+    tauri::async_runtime::spawn_blocking(get_now_playing_blocking)
+        .await
+        .map_err(|e| format!("Errore lettura Now Playing: {e}"))
+}
+
+#[tauri::command]
+async fn media_control(action: String) -> Result<NowPlayingState, String> {
+    tauri::async_runtime::spawn_blocking(move || media_control_blocking(&action))
+        .await
+        .map_err(|e| format!("Errore controllo media: {e}"))?
+}
+
+#[tauri::command]
+fn hide_overlay_window(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.set_always_on_top(false);
+        let _ = ov.hide();
+    }
+    let last_ext = {
+        let mut guard = state
+            .last_external_window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.take()
+    };
+    if let Some(wid) = last_ext {
+        std::thread::spawn(move || {
+            let _ = restore_external_window_focus(&wid);
+        });
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn show_main_home(app: AppHandle) -> Result<(), String> {
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.set_always_on_top(false);
+        let _ = ov.hide();
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_always_on_top(false);
+        let _ = main.set_focus();
+        let _ = main.emit(
+            "hometv://global-action",
+            GlobalActionEvent {
+                action: "home".to_string(),
+                audio: None,
+                source: Some("overlay".to_string()),
+            },
+        );
+    }
+    Ok(())
+}
+
+fn ensure_and_show_overlay_window(
+    handle: &AppHandle,
+    kind: OverlayKind,
+    audio: Option<AudioState>,
+) {
+    let state = handle.state::<Arc<AppState>>();
+    if let Some(ext_wid) = capture_active_external_window(std::process::id()) {
+        let mut guard = state
+            .last_external_window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some(ext_wid);
+    }
+
+    let (screen_w, screen_h) = handle
+        .get_webview_window("main")
+        .and_then(|m| m.current_monitor().ok().flatten())
+        .map(|mon| {
+            let sz = mon.size();
+            let sf = mon.scale_factor().max(1.0);
+            ((sz.width as f64 / sf) as u32, (sz.height as f64 / sf) as u32)
+        })
+        .unwrap_or((1920, 1080));
+
+    let (x, y, w, h) = compute_overlay_geometry(kind, screen_w, screen_h);
+
+    let ov = match handle.get_webview_window("overlay") {
+        Some(existing) => existing,
+        None => {
+            let url = WebviewUrl::App("index.html?window=overlay".into());
+            match WebviewWindowBuilder::new(handle, "overlay", url)
+                .title("HomeTV Overlay")
+                .decorations(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .transparent(true)
+                .resizable(false)
+                .visible(false)
+                .inner_size(f64::from(w), f64::from(h))
+                .position(f64::from(x), f64::from(y))
+                .build()
+            {
+                Ok(created) => created,
+                Err(_) => return,
+            }
+        }
+    };
+
+    let _ = ov.set_size(Size::Logical(LogicalSize::new(f64::from(w), f64::from(h))));
+    let _ = ov.set_position(Position::Logical(LogicalPosition::new(
+        f64::from(x),
+        f64::from(y),
+    )));
+    let _ = ov.set_always_on_top(true);
+    let _ = ov.show();
+    if kind != OverlayKind::VolumeHud {
+        let _ = ov.set_focus();
+    }
+    let _ = ov.emit("hometv://overlay-show", OverlayShowEvent { kind, audio });
+}
+
 fn sync_remote_for_handle(
     handle: &AppHandle,
     state: &Arc<AppState>,
@@ -736,14 +879,45 @@ fn sync_remote_for_handle(
             if focus_state.launcher_focused.load(Ordering::SeqCst) {
                 return true;
             }
-            focus_handle
+            let main_focused = focus_handle
                 .get_webview_window("main")
                 .and_then(|w| w.is_focused().ok())
-                .unwrap_or(false)
+                .unwrap_or(false);
+            let overlay_visible_or_focused = focus_handle
+                .get_webview_window("overlay")
+                .map(|w| w.is_visible().unwrap_or(false) || w.is_focused().unwrap_or(false))
+                .unwrap_or(false);
+            main_focused || overlay_visible_or_focused
         },
         move |cmd| {
+            let main_focused = cmd_state.launcher_focused.load(Ordering::SeqCst);
+            let overlay_win = cmd_handle.get_webview_window("overlay");
+            let overlay_active = overlay_win
+                .as_ref()
+                .map(|w| w.is_visible().unwrap_or(false))
+                .unwrap_or(false);
+
+            if !main_focused && cmd.action == "open_control_center" {
+                ensure_and_show_overlay_window(&cmd_handle, OverlayKind::ControlCenter, None);
+                return;
+            }
+            if !main_focused && cmd.action == "open_search" {
+                ensure_and_show_overlay_window(&cmd_handle, OverlayKind::Switcher, None);
+                return;
+            }
+            // If the floating overlay window is currently open, route D-Pad/Select/Back commands directly to it
+            if overlay_active && !is_launcher_only_action(&cmd.action) {
+                if let Some(ov) = overlay_win {
+                    let _ = ov.emit("hometv://remote-command", cmd);
+                    return;
+                }
+            }
             if let Some(win) = cmd_handle.get_webview_window("main") {
                 if is_launcher_only_action(&cmd.action) {
+                    if let Some(ov) = cmd_handle.get_webview_window("overlay") {
+                        let _ = ov.set_always_on_top(false);
+                        let _ = ov.hide();
+                    }
                     if let Some(ext_wid) = capture_active_external_window(std::process::id()) {
                         let mut guard = cmd_state
                             .last_external_window
@@ -787,6 +961,35 @@ fn dispatch_global_action(handle: &AppHandle, ev: GlobalActionEvent) {
     };
     if !global_shortcuts_enabled {
         return;
+    }
+
+    let main_focused = state.launcher_focused.load(Ordering::SeqCst);
+
+    // When an external app (YouTube, Jellyfin, Kodi) is active, show the dedicated floating overlay
+    // directly over the video instead of covering the screen with the fullscreen Home launcher.
+    if !main_focused {
+        match ev.action.as_str() {
+            "control_center" => {
+                ensure_and_show_overlay_window(handle, OverlayKind::ControlCenter, ev.audio);
+                return;
+            }
+            "switcher" => {
+                ensure_and_show_overlay_window(handle, OverlayKind::Switcher, ev.audio);
+                return;
+            }
+            "volume" | "mute" => {
+                ensure_and_show_overlay_window(handle, OverlayKind::VolumeHud, ev.audio);
+                return;
+            }
+            _ => {}
+        }
+    }
+
+    if ev.action == "home" {
+        if let Some(ov) = handle.get_webview_window("overlay") {
+            let _ = ov.set_always_on_top(false);
+            let _ = ov.hide();
+        }
     }
 
     if let Some(win) = handle.get_webview_window("main") {
@@ -864,10 +1067,18 @@ pub fn run() {
         })
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(focused) => {
-                let state = window.state::<Arc<AppState>>();
-                state.launcher_focused.store(*focused, Ordering::SeqCst);
+                if window.label() == "main" {
+                    let state = window.state::<Arc<AppState>>();
+                    state.launcher_focused.store(*focused, Ordering::SeqCst);
+                }
             }
             tauri::WindowEvent::CloseRequested { api, .. } => {
+                if window.label() == "overlay" {
+                    api.prevent_close();
+                    let _ = window.set_always_on_top(false);
+                    let _ = window.hide();
+                    return;
+                }
                 let state = window.state::<Arc<AppState>>();
                 if !state.allow_exit.load(Ordering::SeqCst) {
                     let keep_alive = {
@@ -933,7 +1144,13 @@ pub fn run() {
             lower_overlay_window,
             get_desktop_integration_status,
             install_desktop_integration,
-            quit_hometv
+            quit_hometv,
+            get_display_state,
+            set_display_state,
+            get_now_playing,
+            media_control,
+            hide_overlay_window,
+            show_main_home
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeTV");

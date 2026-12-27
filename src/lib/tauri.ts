@@ -22,6 +22,7 @@ import {
   DesktopIntegrationResult,
   DesktopIntegrationStatus,
   DiagnosticCheck,
+  DisplayState,
   InstallCatalogInput,
   InstallerCapabilities,
   InstallResult,
@@ -29,6 +30,7 @@ import {
   JellyfinShelfData,
   LanInfo,
   NewAppInput,
+  NowPlayingState,
   PowerAction,
   PowerActionResult,
   RecentAppEntry,
@@ -2221,7 +2223,7 @@ export async function checkForUpdate(force = false): Promise<UpdateInfo> {
   if (isTauriRuntime()) {
     return invoke<UpdateInfo>("check_for_update", { force });
   }
-  const currentVersion = "1.1.2";
+  const currentVersion = "1.3.0";
   const mockOverrides = getPreviewMockOverrides();
   if (mockOverrides.updateVersion !== undefined) {
     const mockedLatest = mockOverrides.updateVersion || currentVersion;
@@ -2565,5 +2567,79 @@ export async function installDesktopIntegration(): Promise<DesktopIntegrationRes
 export async function quitHomeTv(): Promise<void> {
   if (isTauriRuntime()) {
     await invoke<void>("quit_hometv");
+  }
+}
+
+let previewDisplayState: DisplayState = {
+  available: true,
+  output: "HDMI-1",
+  brightness_percent: 100,
+  night_mode: false,
+};
+
+let previewNowPlaying: NowPlayingState = {
+  available: true,
+  playing: true,
+  status: "Playing",
+  title: "Blade Runner 2049 — Official Ambient Mix",
+  artist: "YouTube TV · Chromium",
+  player: "chromium",
+};
+
+export async function getDisplayState(): Promise<DisplayState> {
+  if (isTauriRuntime()) {
+    return invoke<DisplayState>("get_display_state");
+  }
+  return { ...previewDisplayState };
+}
+
+export async function setDisplayState(
+  brightnessPercent: number,
+  nightMode: boolean
+): Promise<DisplayState> {
+  if (isTauriRuntime()) {
+    return invoke<DisplayState>("set_display_state", {
+      brightnessPercent: Math.round(brightnessPercent),
+      nightMode,
+    });
+  }
+  previewDisplayState = {
+    ...previewDisplayState,
+    brightness_percent: Math.max(35, Math.min(100, Math.round(brightnessPercent))),
+    night_mode: nightMode,
+  };
+  return { ...previewDisplayState };
+}
+
+export async function getNowPlaying(): Promise<NowPlayingState> {
+  if (isTauriRuntime()) {
+    return invoke<NowPlayingState>("get_now_playing");
+  }
+  return { ...previewNowPlaying };
+}
+
+export async function mediaControl(action: string): Promise<NowPlayingState> {
+  if (isTauriRuntime()) {
+    return invoke<NowPlayingState>("media_control", { action });
+  }
+  if (action === "play_pause") {
+    previewNowPlaying = {
+      ...previewNowPlaying,
+      playing: !previewNowPlaying.playing,
+      status: previewNowPlaying.playing ? "Paused" : "Playing",
+    };
+  }
+  return { ...previewNowPlaying };
+}
+
+export async function hideOverlayWindow(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("hide_overlay_window");
+  }
+}
+
+export async function showMainHome(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("show_main_home");
   }
 }
