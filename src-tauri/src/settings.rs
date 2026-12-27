@@ -1,4 +1,5 @@
 use crate::apps::{validate_apps_list, AppEntry};
+use crate::jellyfin::normalize_jellyfin_base_url;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -98,6 +99,22 @@ fn default_empty_vec() -> Vec<String> {
     Vec::new()
 }
 
+fn default_jellyfin_url() -> String {
+    "http://127.0.0.1:8096".to_string()
+}
+
+fn default_remote_port() -> u16 {
+    8765
+}
+
+fn default_ui_sounds_volume() -> u8 {
+    45
+}
+
+fn default_ram_watchdog_threshold() -> u8 {
+    85
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppSettings {
     #[serde(default = "default_wallpaper_preset")]
@@ -192,6 +209,34 @@ pub struct AppSettings {
     pub hidden_app_ids: Vec<String>,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+
+    #[serde(default = "default_true")]
+    pub jellyfin_enabled: bool,
+    #[serde(default = "default_jellyfin_url")]
+    pub jellyfin_url: String,
+    #[serde(default = "default_empty_string")]
+    pub jellyfin_api_key: String,
+    #[serde(default = "default_empty_string")]
+    pub jellyfin_user_id: String,
+
+    #[serde(default = "default_false")]
+    pub remote_enabled: bool,
+    #[serde(default = "default_remote_port")]
+    pub remote_port: u16,
+    #[serde(default = "default_empty_string")]
+    pub remote_pin: String,
+
+    #[serde(default = "default_true")]
+    pub ui_sounds_enabled: bool,
+    #[serde(default = "default_ui_sounds_volume")]
+    pub ui_sounds_volume: u8,
+    #[serde(default = "default_true")]
+    pub onboarding_completed: bool,
+
+    #[serde(default = "default_true")]
+    pub ram_watchdog_enabled: bool,
+    #[serde(default = "default_ram_watchdog_threshold")]
+    pub ram_watchdog_threshold: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -256,6 +301,18 @@ impl Default for AppSettings {
             app_order: Vec::new(),
             hidden_app_ids: Vec::new(),
             auto_check_updates: true,
+            jellyfin_enabled: true,
+            jellyfin_url: default_jellyfin_url(),
+            jellyfin_api_key: String::new(),
+            jellyfin_user_id: String::new(),
+            remote_enabled: false,
+            remote_port: default_remote_port(),
+            remote_pin: String::new(),
+            ui_sounds_enabled: true,
+            ui_sounds_volume: default_ui_sounds_volume(),
+            onboarding_completed: false,
+            ram_watchdog_enabled: true,
+            ram_watchdog_threshold: default_ram_watchdog_threshold(),
         }
     }
 }
@@ -383,6 +440,23 @@ pub fn sanitize_settings(mut settings: AppSettings) -> Result<AppSettings, Strin
     settings.casaos_host = normalize_casaos_host(&settings.casaos_host);
     settings.casaos_username = settings.casaos_username.trim().to_string();
     settings.casaos_token = settings.casaos_token.trim().to_string();
+
+    settings.jellyfin_url = normalize_jellyfin_base_url(&settings.jellyfin_url);
+    settings.jellyfin_api_key = settings.jellyfin_api_key.trim().to_string();
+    settings.jellyfin_user_id = settings.jellyfin_user_id.trim().to_string();
+
+    if settings.remote_port < 1024 {
+        settings.remote_port = default_remote_port();
+    }
+    settings.remote_pin = settings
+        .remote_pin
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .take(8)
+        .collect();
+
+    settings.ui_sounds_volume = settings.ui_sounds_volume.min(100);
+    settings.ram_watchdog_threshold = settings.ram_watchdog_threshold.clamp(60, 95);
 
     if !matches!(
         settings.screensaver_style.as_str(),
@@ -518,6 +592,8 @@ pub fn build_settings_backup_json(
     if !include_credentials {
         export_settings.casaos_password.clear();
         export_settings.casaos_token.clear();
+        export_settings.jellyfin_api_key.clear();
+        export_settings.remote_pin.clear();
     }
 
     let exported_at_ms = SystemTime::now()
@@ -875,5 +951,43 @@ mod tests {
         })
         .to_string();
         assert!(parse_settings_backup_json(&unsafe_app_backup, &existing).is_err());
+    }
+
+    #[test]
+    fn v1_settings_migration_clamping_and_credential_scrubbing() {
+        // Legacy JSON without v1.0 fields migrates with onboarding_completed = true
+        let legacy: AppSettings = serde_json::from_str(r#"{"casaos_port": 80}"#).unwrap();
+        let clean_legacy = sanitize_settings(legacy).unwrap();
+        assert!(clean_legacy.onboarding_completed);
+        assert!(clean_legacy.jellyfin_enabled);
+        assert_eq!(clean_legacy.jellyfin_url, "http://127.0.0.1:8096");
+        assert!(!clean_legacy.remote_enabled);
+        assert_eq!(clean_legacy.remote_port, 8765);
+        assert!(clean_legacy.ui_sounds_enabled);
+        assert_eq!(clean_legacy.ui_sounds_volume, 45);
+        assert!(clean_legacy.ram_watchdog_enabled);
+        assert_eq!(clean_legacy.ram_watchdog_threshold, 85);
+
+        // Fresh default has onboarding_completed = false
+        assert!(!AppSettings::default().onboarding_completed);
+
+        // Sanitization clamps ports, volume, threshold, and strips non-digits from PIN
+        let mut s = AppSettings::default();
+        s.remote_port = 80; // privileged port -> falls back to 8765
+        s.remote_pin = "12ab34!56789".to_string(); // digits only, max 8
+        s.ui_sounds_volume = 250; // clamps to 100
+        s.ram_watchdog_threshold = 40; // clamps to 60
+        s.jellyfin_api_key = "  jf-secret-key  ".to_string();
+        let clean = sanitize_settings(s).unwrap();
+        assert_eq!(clean.remote_port, 8765);
+        assert_eq!(clean.remote_pin, "12345678");
+        assert_eq!(clean.ui_sounds_volume, 100);
+        assert_eq!(clean.ram_watchdog_threshold, 60);
+        assert_eq!(clean.jellyfin_api_key, "jf-secret-key");
+
+        // Redacted backup scrubs jellyfin_api_key and remote_pin
+        let redacted = build_settings_backup_json(&clean, None, false).unwrap();
+        assert!(!redacted.contains("jf-secret-key"));
+        assert!(!redacted.contains("12345678"));
     }
 }

@@ -31,15 +31,19 @@ Many home servers run on repurposed mini-PCs, old laptops, or quiet desktops plu
 - **Tunable Readability**: Adjustable background dimmer slider, toggleable Depth Effect, 24h/12h clock format, and *Hero* vs *Compact* clock styles.
 
 ### Authentic Apple tvOS Surfaces & Motion
-- **Custom CasaOS Server Manager** (`H` / StatusBar pill / Control Center): Direct server-managed integration with the CasaOS API through a zero-crate Rust HTTP/HTTPS client (configurable host/IP, port, HTTPS, optional credentials/token). Lists and controls installed CasaOS/Docker apps & containers (**Start / Stop / Restart**), displays system services, storage/disk health & usage, network interfaces & mapped ports, and provides quick launch into the CasaOS Web UI — with clean offline/unauthenticated fallbacks.
+- **Dynamic Jellyfin Top Shelf**: When Jellyfin is focused on the Home screen, the Top Shelf dynamically fetches **"Continue Watching"** (with episode codes & progress bars) and **"Recently Added"** items via a zero-crate Rust HTTP client with a 5-minute TTL cache — click any poster to jump straight into playback in kiosk mode.
+- **Custom CasaOS Server Manager** (`H` / StatusBar pill / Control Center): Direct server-managed integration with the CasaOS API through a zero-crate Rust HTTP/HTTPS client (configurable host/IP, port, HTTPS, optional credentials/token). Lists and controls installed CasaOS/Docker apps & containers (**Start / Stop / Restart**), supports **Sort by RAM** to spot heavy containers instantly, displays system services, storage/disk health & usage, network interfaces & mapped ports, and provides quick launch into the CasaOS Web UI — with clean offline/unauthenticated fallbacks.
 - **Cinematic App-Launch Transitions**: Launching an app triggers a smooth Apple tvOS card zoom/expansion transition (`LaunchTransition`) and automatically returns cleanly when the external app closes (`hometv://app-exited`) or regains focus.
 - **3D Parallax & Specular Tilt**: Focused 16:9 Liquid Glass cards respond with subtle `requestAnimationFrame`-driven 3D parallax tilt and diagonal glass specular sheen, all strictly GPU-composited (`transform` & `opacity`).
-- **Collapsible Control Center** (`C` / Gamepad `Start`): Slide-over Apple tvOS Control Center for quick toggles (CasaOS Manager, fullscreen, Liquid Glass tier, Screen Saver, quick Settings/Search, live CPU/RAM/temp/services snapshot).
+- **Hardware-Ready Control Center** (`C` / Gamepad `Start`): Slide-over Apple tvOS Control Center featuring **TV Audio controls** (PulseAudio `pactl` / ALSA `amixer` volume slider, mute, and HDMI/analog output sink switcher), **LAN IP readout**, **Smartphone Web Remote toggle + QR Code**, **2-step safe Power Menu** (*Restart HomeTV*, *Suspend*, *Reboot*, *Power Off*), Liquid Glass tier switching, Screen Saver trigger, and live CPU/RAM/temp/services snapshot.
+- **LAN Smartphone Web Remote + QR Code**: Opt-in zero-crate Rust HTTP/1.1 server (`0.0.0.0:8765`, optional numeric PIN) serving an Apple TV-style touch D-pad, volume/mute, and quick-action remote to any phone on your Wi-Fi — paired via a scannable pure-TypeScript SVG QR Code.
+- **tvOS Synthetic UI Sounds & 4-Step Onboarding Wizard**: 0-KB Web Audio API acoustic feedback for focus, select, back, launch, and alerts (configurable volume & mute) plus a Liquid Glass first-run setup wizard (replayable anytime from Settings).
+- **Low-RAM Watchdog (~3 GB Servers)**: Automatically monitors memory pressure and displays a discreet Liquid Glass alert banner when RAM exceeds the configured threshold (default 85%), with a one-click shortcut to open **CasaOS Manager sorted by RAM usage**.
 - **App Switcher & Quick Search** (`/` / `F` / `Ctrl|Cmd+K` / Gamepad `X`): tvOS-style fast search and recent app switcher.
 - **4-Style Idle Screen Saver** (`L` or automatic on idle): Choose between **Aerial** (classic tvOS), **Dynamic** (crossfading rotating photographic aerials, GPU-composited iridescent Liquid Prism aurora ribbons, ambient floating bokeh motes, kinetic breathing clock, and floating telemetry/services dock), **Minimal** (OLED-friendly tranquil clock), and **Dashboard** (living-room server HUD with live CPU/temp/RAM/network & CasaOS services). Preserves OLED pixel-shift drift and zero idle telemetry polling when closed.
 
 ### Expanded Settings & Management Utilities (`settings.json`)
-- **5-Tab Settings Panel** (`S`): *Wallpaper*, *Appearance* (Liquid Glass tiers, animation intensity, reduced-effects mode for vintage GPUs, grid density & columns), *Screensaver* (4 styles, widgets, date/time format, idle minutes), *CasaOS* (host/port/HTTPS/credentials/token, live connection test, refresh intervals), and *Apps & System* (**one-click GitHub Releases `.AppImage` self-updater**, reorder or hide/unhide apps without deleting them, JSON settings/apps backup export & import with credential protection, and one-click system/CasaOS diagnostics).
+- **5-Tab Settings Panel** (`S`): *Wallpaper*, *Appearance* (Liquid Glass tiers, animation intensity, reduced-effects mode for vintage GPUs, grid density & columns), *Screensaver* (4 styles, widgets, date/time format, idle minutes), *CasaOS* (host/port/HTTPS/credentials/token, live connection test, refresh intervals), and *Apps & System* (**one-click GitHub Releases `.AppImage` self-updater**, tvOS UI sounds, Low-RAM Watchdog threshold, Dynamic Jellyfin Top Shelf config + connection test, Smartphone LAN Remote + QR preview, replayable v1.0 Onboarding Wizard, reorder/hide apps without deleting them, JSON settings/apps backup export & import with automatic credential/API-key/PIN redaction, and one-click diagnostics).
 
 ### Lightweight Self-Updater (Linux `.AppImage`)
 - Checks GitHub Releases (`LeonardoGhibaudo/HomeTV`) once shortly after startup (configurable via `auto_check_updates`) and displays a discreet Apple TV-style update pill in the Status Bar and Settings when a newer release is available.
@@ -106,6 +110,13 @@ To launch `kiosk_url` web apps in fullscreen kiosk mode, install Chromium (or Ch
 sudo apt update && sudo apt install -y chromium
 ```
 To install Linux apps directly from the built-in Store, `flatpak` is recommended (HomeTV also auto-detects `apt`, `dnf`, and `pacman`).
+
+### Optional: Passwordless Power Controls on Headless Debian + Openbox
+If your HTPC runs minimal Xorg + Openbox without a desktop session manager (polkit), allow your user to run `systemctl poweroff/reboot/suspend` from the Control Center Power Menu without a password prompt:
+```bash
+echo "$USER ALL=(ALL) NOPASSWD: /bin/systemctl poweroff, /bin/systemctl reboot, /bin/systemctl suspend" | sudo tee /etc/sudoers.d/hometv-power
+sudo chmod 0440 /etc/sudoers.d/hometv-power
+```
 
 ---
 

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   AppEntry,
   AppSettings,
+  AudioState,
   CasaActionResult,
   CasaAppAction,
   CasaAppItem,
@@ -23,8 +24,13 @@ import {
   InstallerCapabilities,
   InstallResult,
   InstallSystemAppInput,
+  JellyfinShelfData,
+  LanInfo,
   NewAppInput,
+  PowerAction,
+  PowerActionResult,
   RecentAppEntry,
+  RemoteServerStatus,
   SearchBackend,
   SettingsBackup,
   SettingsBackupImportResult,
@@ -1016,6 +1022,59 @@ export function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
       merged.auto_check_updates,
       DEFAULT_SETTINGS.auto_check_updates
     ),
+    jellyfin_enabled: asBool(
+      merged.jellyfin_enabled,
+      DEFAULT_SETTINGS.jellyfin_enabled
+    ),
+    jellyfin_url:
+      typeof merged.jellyfin_url === "string" &&
+      (merged.jellyfin_url.trim().startsWith("http://") ||
+        merged.jellyfin_url.trim().startsWith("https://"))
+        ? merged.jellyfin_url.trim().replace(/\/+$/, "")
+        : DEFAULT_SETTINGS.jellyfin_url,
+    jellyfin_api_key:
+      typeof merged.jellyfin_api_key === "string"
+        ? merged.jellyfin_api_key.trim()
+        : "",
+    jellyfin_user_id:
+      typeof merged.jellyfin_user_id === "string"
+        ? merged.jellyfin_user_id.trim()
+        : "",
+    remote_enabled: asBool(
+      merged.remote_enabled,
+      DEFAULT_SETTINGS.remote_enabled
+    ),
+    remote_port: clampInt(
+      merged.remote_port,
+      1024,
+      65535,
+      DEFAULT_SETTINGS.remote_port
+    ),
+    remote_pin:
+      typeof merged.remote_pin === "string"
+        ? merged.remote_pin.replace(/\D/g, "").slice(0, 8)
+        : "",
+    ui_sounds_enabled: asBool(
+      merged.ui_sounds_enabled,
+      DEFAULT_SETTINGS.ui_sounds_enabled
+    ),
+    ui_sounds_volume: clampInt(
+      merged.ui_sounds_volume,
+      0,
+      100,
+      DEFAULT_SETTINGS.ui_sounds_volume
+    ),
+    onboarding_completed: asBool(merged.onboarding_completed, true),
+    ram_watchdog_enabled: asBool(
+      merged.ram_watchdog_enabled,
+      DEFAULT_SETTINGS.ram_watchdog_enabled
+    ),
+    ram_watchdog_threshold: clampInt(
+      merged.ram_watchdog_threshold,
+      60,
+      95,
+      DEFAULT_SETTINGS.ram_watchdog_threshold
+    ),
   };
 }
 
@@ -1997,7 +2056,7 @@ export async function checkForUpdate(force = false): Promise<UpdateInfo> {
   if (isTauriRuntime()) {
     return invoke<UpdateInfo>("check_for_update", { force });
   }
-  const currentVersion = "0.2.1";
+  const currentVersion = "1.0.0";
   const res = await fetch(
     "https://api.github.com/repos/LeonardoGhibaudo/HomeTV/releases/latest",
     {
@@ -2046,4 +2105,173 @@ export async function installUpdate(): Promise<UpdateInstallResult> {
   throw new Error(
     "Anteprima browser: esegui HomeTV come .AppImage su Linux per installare l'aggiornamento automaticamente."
   );
+}
+
+let previewAudioState: AudioState = {
+  available: true,
+  backend: "preview",
+  volume_percent: 68,
+  muted: false,
+  active_sink: "hdmi-tv",
+  sinks: [
+    { name: "hdmi-tv", label: "HDMI / TV", is_default: true },
+    { name: "analog-out", label: "Uscita Analogica", is_default: false },
+  ],
+};
+
+export async function getAudioState(): Promise<AudioState> {
+  if (isTauriRuntime()) {
+    return invoke<AudioState>("get_audio_state");
+  }
+  return {
+    ...previewAudioState,
+    sinks: previewAudioState.sinks.map((s) => ({ ...s })),
+  };
+}
+
+export async function setAudioVolume(percent: number): Promise<AudioState> {
+  if (isTauriRuntime()) {
+    return invoke<AudioState>("set_audio_volume", {
+      percent: Math.round(percent),
+    });
+  }
+  previewAudioState = {
+    ...previewAudioState,
+    volume_percent: Math.max(0, Math.min(150, Math.round(percent))),
+    muted: false,
+  };
+  return getAudioState();
+}
+
+export async function toggleAudioMute(): Promise<AudioState> {
+  if (isTauriRuntime()) {
+    return invoke<AudioState>("toggle_audio_mute");
+  }
+  previewAudioState = {
+    ...previewAudioState,
+    muted: !previewAudioState.muted,
+  };
+  return getAudioState();
+}
+
+export async function setAudioSink(sinkName: string): Promise<AudioState> {
+  if (isTauriRuntime()) {
+    return invoke<AudioState>("set_audio_sink", { sinkName });
+  }
+  previewAudioState = {
+    ...previewAudioState,
+    active_sink: sinkName,
+    sinks: previewAudioState.sinks.map((s) => ({
+      ...s,
+      is_default: s.name === sinkName,
+    })),
+  };
+  return getAudioState();
+}
+
+export async function performPowerAction(
+  action: PowerAction
+): Promise<PowerActionResult> {
+  if (isTauriRuntime()) {
+    return invoke<PowerActionResult>("perform_power_action", { action });
+  }
+  return {
+    ok: true,
+    action,
+    exiting_app: false,
+    message: `Anteprima browser: comando '${action}' pronto su host Linux.`,
+  };
+}
+
+export async function getLanInfo(): Promise<LanInfo> {
+  if (isTauriRuntime()) {
+    return invoke<LanInfo>("get_lan_info");
+  }
+  return { ip: "192.168.1.148", hostname: "casaos-livingroom" };
+}
+
+export async function getJellyfinShelf(
+  force = false
+): Promise<JellyfinShelfData> {
+  if (isTauriRuntime()) {
+    return invoke<JellyfinShelfData>("get_jellyfin_shelf", { force });
+  }
+  const s = readFallbackSettings();
+  if (!s.jellyfin_enabled) {
+    return {
+      connected: false,
+      server_url: s.jellyfin_url,
+      resume_items: [],
+      latest_items: [],
+    };
+  }
+  return {
+    connected: true,
+    server_url: s.jellyfin_url,
+    resume_items: [
+      {
+        id: "preview-1",
+        title: "Blade Runner 2049",
+        subtitle: "2017 · 48m rimasti",
+        media_type: "Movie",
+        progress_percent: 64,
+        image_url: "/wallpapers/kyoto-neon.jpg",
+        play_url: `${s.jellyfin_url}/web/index.html`,
+      },
+      {
+        id: "preview-2",
+        title: "Severance",
+        subtitle: "S02E04 · Woe's Hollow",
+        media_type: "Episode",
+        progress_percent: 38,
+        image_url: "/wallpapers/fuji-aurora.jpg",
+        play_url: `${s.jellyfin_url}/web/index.html`,
+      },
+      {
+        id: "preview-3",
+        title: "Interstellar",
+        subtitle: "2014 · 1h 12m rimasti",
+        media_type: "Movie",
+        progress_percent: 45,
+        image_url: "/wallpapers/midnight-ocean.jpg",
+        play_url: `${s.jellyfin_url}/web/index.html`,
+      },
+    ],
+    latest_items: [
+      {
+        id: "preview-4",
+        title: "Shōgun",
+        subtitle: "S01E01 · Anjin",
+        media_type: "Episode",
+        progress_percent: 0,
+        image_url: "/tokyo-bg.jpg",
+        play_url: `${s.jellyfin_url}/web/index.html`,
+      },
+    ],
+  };
+}
+
+export async function getRemoteStatus(): Promise<RemoteServerStatus> {
+  if (isTauriRuntime()) {
+    return invoke<RemoteServerStatus>("get_remote_status");
+  }
+  const s = readFallbackSettings();
+  const ip = "192.168.1.148";
+  const pin = s.remote_pin.trim();
+  return {
+    running: s.remote_enabled,
+    port: s.remote_port,
+    lan_ip: ip,
+    url: pin
+      ? `http://${ip}:${s.remote_port}/?pin=${pin}`
+      : `http://${ip}:${s.remote_port}`,
+    pin_required: Boolean(pin),
+  };
+}
+
+export async function syncRemoteServer(): Promise<RemoteServerStatus> {
+  if (isTauriRuntime()) {
+    return invoke<RemoteServerStatus>("sync_remote_server");
+  }
+  return getRemoteStatus();
 }

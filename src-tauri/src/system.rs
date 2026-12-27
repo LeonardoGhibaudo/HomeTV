@@ -1,4 +1,6 @@
+use crate::jellyfin::{JellyfinShelfCache, JELLYFIN_CACHE_TTL};
 use crate::launcher::{find_kiosk_browser, BrowserBinary};
+use crate::remote::RemoteServerManager;
 use crate::settings::{format_host_port, normalize_casaos_host, resolve_settings_path};
 use crate::telemetry::{CpuSample, NetSample, SystemInsightsCache, INSIGHTS_CACHE_TTL};
 use crate::updater::{UpdateCache, UPDATE_CACHE_TTL};
@@ -124,6 +126,8 @@ pub struct AppState {
     pub capabilities_cache: OnceLock<InstallerCapabilities>,
     pub browser_cache: OnceLock<Option<BrowserBinary>>,
     pub update_cache: Arc<UpdateCache>,
+    pub jellyfin_cache: JellyfinShelfCache,
+    pub remote_manager: RemoteServerManager,
 }
 
 impl AppState {
@@ -143,6 +147,8 @@ impl AppState {
             capabilities_cache: OnceLock::new(),
             browser_cache: OnceLock::new(),
             update_cache: Arc::new(UpdateCache::new(UPDATE_CACHE_TTL)),
+            jellyfin_cache: JellyfinShelfCache::new(JELLYFIN_CACHE_TTL),
+            remote_manager: RemoteServerManager::new(),
         }
     }
 

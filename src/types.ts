@@ -185,6 +185,18 @@ export interface AppSettings {
   app_order: string[];
   hidden_app_ids: string[];
   auto_check_updates: boolean;
+  jellyfin_enabled: boolean;
+  jellyfin_url: string;
+  jellyfin_api_key: string;
+  jellyfin_user_id: string;
+  remote_enabled: boolean;
+  remote_port: number;
+  remote_pin: string;
+  ui_sounds_enabled: boolean;
+  ui_sounds_volume: number;
+  onboarding_completed: boolean;
+  ram_watchdog_enabled: boolean;
+  ram_watchdog_threshold: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -230,6 +242,18 @@ export const DEFAULT_SETTINGS: AppSettings = {
   app_order: [],
   hidden_app_ids: [],
   auto_check_updates: true,
+  jellyfin_enabled: true,
+  jellyfin_url: "http://127.0.0.1:8096",
+  jellyfin_api_key: "",
+  jellyfin_user_id: "",
+  remote_enabled: false,
+  remote_port: 8765,
+  remote_pin: "",
+  ui_sounds_enabled: true,
+  ui_sounds_volume: 45,
+  onboarding_completed: false,
+  ram_watchdog_enabled: true,
+  ram_watchdog_threshold: 85,
 };
 
 export interface WallpaperPresetMeta {
@@ -528,6 +552,67 @@ export interface UpdateInstallResult {
   target_path: string;
   restarting: boolean;
   message: string;
+}
+
+export interface AudioSink {
+  name: string;
+  label: string;
+  is_default: boolean;
+}
+
+export interface AudioState {
+  available: boolean;
+  backend: string;
+  volume_percent: number;
+  muted: boolean;
+  active_sink?: string;
+  sinks: AudioSink[];
+}
+
+export type PowerAction = "restart_app" | "suspend" | "reboot" | "power_off";
+
+export interface PowerActionResult {
+  ok: boolean;
+  action: PowerAction;
+  exiting_app: boolean;
+  message: string;
+}
+
+export interface LanInfo {
+  ip: string;
+  hostname: string;
+}
+
+export interface JellyfinMediaItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  media_type: string;
+  progress_percent: number;
+  image_url: string;
+  play_url: string;
+}
+
+export interface JellyfinShelfData {
+  connected: boolean;
+  server_url: string;
+  resume_items: JellyfinMediaItem[];
+  latest_items: JellyfinMediaItem[];
+  error?: string;
+}
+
+export interface RemoteServerStatus {
+  running: boolean;
+  port: number;
+  lan_ip: string;
+  url: string;
+  pin_required: boolean;
+  error?: string;
+}
+
+export interface RemoteCommandPayload {
+  action: string;
+  value?: string;
 }
 
 export const SMART_TV_USER_AGENT =

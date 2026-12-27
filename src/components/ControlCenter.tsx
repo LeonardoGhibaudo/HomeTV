@@ -1,12 +1,25 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import {
+  getAudioState,
+  getLanInfo,
+  performPowerAction,
+  setAudioSink,
+  setAudioVolume,
+  toggleAudioMute,
+} from "../lib/tauri";
+import {
   AppSettings,
+  AudioState,
   CasaServiceStatus,
   GlassQuality,
+  LanInfo,
+  PowerAction,
+  RemoteServerStatus,
   SystemInsights,
   SystemStatus,
 } from "../types";
+import { QrCode } from "./QrCode";
 
 export interface ControlCenterProps {
   isOpen: boolean;
@@ -14,6 +27,7 @@ export interface ControlCenterProps {
   status: SystemStatus;
   insights: SystemInsights | null;
   insightsLoading: boolean;
+  remoteStatus?: RemoteServerStatus | null;
   onClose: () => void;
   onRefreshInsights: () => void;
   onToggleFullscreen: () => void;
@@ -22,6 +36,7 @@ export interface ControlCenterProps {
   onOpenSettings: () => void;
   onOpenCasaos?: () => void;
   onChangeSettings: (next: AppSettings) => void;
+  onNotify?: (message: string, isError?: boolean) => void;
 }
 
 const GLASS_ORDER: GlassQuality[] = ["ultra", "balanced", "performance"];
@@ -87,6 +102,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
     status,
     insights,
     insightsLoading,
+    remoteStatus = null,
     onClose,
     onRefreshInsights,
     onToggleFullscreen,
@@ -95,19 +111,30 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
     onOpenSettings,
     onOpenCasaos,
     onChangeSettings,
+    onNotify,
   }) => {
     const drawerRef = useRef<HTMLDivElement>(null);
     const [now, setNow] = useState<Date>(() => new Date());
     const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
       typeof document !== "undefined" ? Boolean(document.fullscreenElement) : false
     );
+    const [audio, setAudio] = useState<AudioState | null>(null);
+    const [lanInfo, setLanInfo] = useState<LanInfo | null>(null);
+    const [showRemoteQr, setShowRemoteQr] = useState(false);
+    const [pendingPower, setPendingPower] = useState<PowerAction | null>(null);
+    const [powerBusy, setPowerBusy] = useState(false);
 
     useFocusTrap(isOpen, drawerRef);
 
     useEffect(() => {
-      if (!isOpen) return;
+      if (!isOpen) {
+        setPendingPower(null);
+        return;
+      }
       setNow(new Date());
       setIsFullscreen(Boolean(document.fullscreenElement));
+      void getAudioState().then(setAudio).catch(() => {});
+      void getLanInfo().then(setLanInfo).catch(() => {});
       const clockTimer = window.setInterval(() => setNow(new Date()), 15000);
       const onFsChange = () =>
         setIsFullscreen(Boolean(document.fullscreenElement));
@@ -140,6 +167,57 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
       }, 120);
     };
 
+    const handleVolumeStep = async (delta: number) => {
+      const base = audio?.volume_percent ?? 50;
+      const next = Math.max(0, Math.min(150, base + delta));
+      try {
+        const updated = await setAudioVolume(next);
+        setAudio(updated);
+      } catch (err) {
+        onNotify?.(String(err), true);
+      }
+    };
+
+    const handleMuteToggle = async () => {
+      try {
+        const updated = await toggleAudioMute();
+        setAudio(updated);
+      } catch (err) {
+        onNotify?.(String(err), true);
+      }
+    };
+
+    const handleSinkChange = async (sinkName: string) => {
+      try {
+        const updated = await setAudioSink(sinkName);
+        setAudio(updated);
+        onNotify?.("Uscita audio aggiornata");
+      } catch (err) {
+        onNotify?.(String(err), true);
+      }
+    };
+
+    const handleExecutePower = async (action: PowerAction) => {
+      if (powerBusy) return;
+      setPowerBusy(true);
+      try {
+        const res = await performPowerAction(action);
+        setPendingPower(null);
+        onNotify?.(res.message, !res.ok);
+      } catch (err) {
+        setPendingPower(null);
+        onNotify?.(String(err), true);
+      } finally {
+        setPowerBusy(false);
+      }
+    };
+
+    const remoteUrl =
+      remoteStatus?.url ||
+      `http://${lanInfo?.ip || "192.168.1.148"}:${settings.remote_port}${
+        settings.remote_pin ? `/?pin=${settings.remote_pin}` : ""
+      }`;
+
     return (
       <div
         className="fixed inset-0 z-42 flex justify-end bg-black/55 animate-modal-backdrop"
@@ -169,6 +247,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                 <p className="mt-1 text-xs text-white/55">
                   Centro di Controllo · Uptime{" "}
                   {insights ? formatUptime(insights.uptime_secs) : "—"}
+                  {lanInfo?.ip ? ` · ${lanInfo.ip}` : ""}
                 </p>
               </div>
 
@@ -458,6 +537,231 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                   </div>
                 </button>
               </div>
+            </section>
+
+            {/* Audio Hardware Controls (PulseAudio / ALSA) */}
+            <section
+              aria-label="Audio e Uscita"
+              className="rounded-2xl bg-white/[0.05] border border-white/12 p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-white/55">
+                  Audio TV
+                </span>
+                <span className="text-xs font-mono text-white/85 tabular-nums">
+                  {audio?.available
+                    ? audio.muted
+                      ? "Muto"
+                      : `${audio.volume_percent}%`
+                    : "Non rilevato"}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-nav-item=""
+                  aria-label="Muto"
+                  onClick={() => void handleMuteToggle()}
+                  className={`tv-pill-btn px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                    audio?.muted
+                      ? "bg-rose-500/30 border border-rose-300/45 text-rose-100"
+                      : "bg-white/10 border border-white/15 text-white"
+                  }`}
+                >
+                  {audio?.muted ? "Muto" : "🔊"}
+                </button>
+                <button
+                  type="button"
+                  data-nav-item=""
+                  aria-label="Abbassa volume"
+                  onClick={() => void handleVolumeStep(-5)}
+                  className="tv-pill-btn w-8 h-8 rounded-xl bg-white/10 border border-white/15 text-sm font-bold text-white cursor-pointer"
+                >
+                  −
+                </button>
+                <input
+                  type="range"
+                  data-nav-item=""
+                  aria-label="Volume audio"
+                  min={0}
+                  max={100}
+                  value={Math.min(100, audio?.volume_percent ?? 50)}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setAudio((prev) =>
+                      prev ? { ...prev, volume_percent: val, muted: false } : prev
+                    );
+                  }}
+                  onMouseUp={(e) =>
+                    void setAudioVolume(
+                      Number((e.target as HTMLInputElement).value)
+                    ).then(setAudio).catch(() => {})
+                  }
+                  onTouchEnd={(e) =>
+                    void setAudioVolume(
+                      Number((e.target as HTMLInputElement).value)
+                    ).then(setAudio).catch(() => {})
+                  }
+                  className="flex-1 accent-sky-400 cursor-pointer"
+                />
+                <button
+                  type="button"
+                  data-nav-item=""
+                  aria-label="Alza volume"
+                  onClick={() => void handleVolumeStep(5)}
+                  className="tv-pill-btn w-8 h-8 rounded-xl bg-white/10 border border-white/15 text-sm font-bold text-white cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+
+              {audio && audio.sinks.length > 1 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {audio.sinks.map((sink) => (
+                    <button
+                      key={sink.name}
+                      type="button"
+                      data-nav-item=""
+                      onClick={() => void handleSinkChange(sink.name)}
+                      className={`tv-pill-btn px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer border ${
+                        sink.is_default
+                          ? "tv-active-light border-white"
+                          : "bg-white/8 border-white/15 text-white/80 hover:text-white"
+                      }`}
+                    >
+                      {sink.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Smartphone LAN Web Remote & QR Code */}
+            <section
+              aria-label="Telecomando Smartphone"
+              className="rounded-2xl bg-white/[0.05] border border-white/12 p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-medium uppercase tracking-[0.18em] text-white/55">
+                    Telecomando Smartphone
+                  </div>
+                  <div className="text-[11px] font-mono text-white/60 mt-0.5 truncate max-w-[210px]">
+                    {settings.remote_enabled ? remoteUrl : "Disattivato"}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-nav-item=""
+                    onClick={() =>
+                      onChangeSettings({
+                        ...settings,
+                        remote_enabled: !settings.remote_enabled,
+                      })
+                    }
+                    className={`tv-pill-btn px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                      settings.remote_enabled
+                        ? "tv-active-light"
+                        : "bg-white/10 text-white/80 border border-white/15"
+                    }`}
+                  >
+                    {settings.remote_enabled ? "Attivo" : "Attiva"}
+                  </button>
+                  {settings.remote_enabled && (
+                    <button
+                      type="button"
+                      data-nav-item=""
+                      onClick={() => setShowRemoteQr((v) => !v)}
+                      className="tv-pill-btn px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-medium text-white cursor-pointer"
+                    >
+                      {showRemoteQr ? "Nascondi QR" : "QR"}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {settings.remote_enabled && showRemoteQr && (
+                <div className="flex flex-col items-center gap-2 pt-2">
+                  <QrCode value={remoteUrl} size={144} />
+                  <span className="text-[11px] text-white/65 text-center">
+                    Scansiona dal telefono sulla stessa rete Wi-Fi
+                  </span>
+                </div>
+              )}
+            </section>
+
+            {/* Power & Server Controls (2-step safe confirm) */}
+            <section
+              aria-label="Alimentazione"
+              className="rounded-2xl bg-white/[0.05] border border-white/12 p-4 space-y-3"
+            >
+              <div className="text-[11px] font-medium uppercase tracking-[0.18em] text-white/55">
+                Alimentazione Server
+              </div>
+
+              {!pendingPower ? (
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: "restart_app", label: "Riavvia HomeTV" },
+                      { id: "suspend", label: "Sospendi PC" },
+                      { id: "reboot", label: "Riavvia PC" },
+                      { id: "power_off", label: "Spegni PC" },
+                    ] as { id: PowerAction; label: string }[]
+                  ).map((btn) => (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      data-nav-item=""
+                      onClick={() => setPendingPower(btn.id)}
+                      className={`tv-pill-btn px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
+                        btn.id === "power_off"
+                          ? "bg-rose-500/12 border-rose-400/30 text-rose-100 hover:bg-rose-500/22"
+                          : "bg-white/[0.07] border-white/14 text-white/90 hover:bg-white/[0.14]"
+                      }`}
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-xl bg-rose-500/12 border border-rose-400/35 p-3 space-y-2.5">
+                  <div className="text-xs font-medium text-white">
+                    Confermi di voler eseguire:{" "}
+                    <span className="font-semibold text-rose-200">
+                      {pendingPower === "restart_app"
+                        ? "Riavvia HomeTV"
+                        : pendingPower === "suspend"
+                          ? "Sospendi PC"
+                          : pendingPower === "reboot"
+                            ? "Riavvia PC"
+                            : "Spegni PC"}
+                    </span>
+                    ?
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      data-nav-item=""
+                      onClick={() => setPendingPower(null)}
+                      className="tv-pill-btn px-3 py-1.5 rounded-full bg-white/12 text-xs text-white cursor-pointer"
+                    >
+                      Annulla
+                    </button>
+                    <button
+                      type="button"
+                      data-nav-item=""
+                      aria-disabled={powerBusy}
+                      onClick={() => void handleExecutePower(pendingPower)}
+                      className="tv-pill-btn tv-active-light px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                    >
+                      {powerBusy ? "Esecuzione..." : "Conferma"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* Live System & CasaOS Card */}

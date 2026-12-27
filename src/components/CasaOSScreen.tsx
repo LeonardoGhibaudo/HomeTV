@@ -18,6 +18,7 @@ export type CasaOSTab = "all" | "apps" | "services" | "storage" | "network";
 export interface CasaOSScreenProps {
   isOpen: boolean;
   isTopSurface?: boolean;
+  initialSortByRam?: boolean;
   panelRef?: React.RefObject<HTMLDivElement | null>;
   settings: AppSettings;
   overview: CasaOverview | null;
@@ -187,6 +188,7 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
   ({
     isOpen,
     isTopSurface = true,
+    initialSortByRam = false,
     panelRef,
     settings,
     overview,
@@ -200,6 +202,13 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
   }) => {
     const localPanelRef = useRef<HTMLDivElement | null>(null);
     const [activeTab, setActiveTab] = useState<CasaOSTab>("all");
+    const [sortByRam, setSortByRam] = useState<boolean>(initialSortByRam);
+
+    React.useEffect(() => {
+      if (isOpen) {
+        setSortByRam(initialSortByRam);
+      }
+    }, [isOpen, initialSortByRam]);
 
     const setMergedRef = useCallback(
       (el: HTMLDivElement | null) => {
@@ -213,7 +222,13 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
 
     useFocusTrap(isOpen && isTopSurface, localPanelRef);
 
-    const apps = overview?.apps ?? [];
+    const rawApps = overview?.apps ?? [];
+    const apps = useMemo(() => {
+      if (!sortByRam) return rawApps;
+      return [...rawApps].sort(
+        (a, b) => (b.memory_mb ?? -1) - (a.memory_mb ?? -1)
+      );
+    }, [rawApps, sortByRam]);
     const services = overview?.services ?? [];
     const disks = overview?.disks ?? [];
     const interfaces = overview?.network.interfaces ?? [];
@@ -389,13 +404,27 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
 
     const renderAppsSection = () => (
       <section aria-label="App e Container CasaOS" className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <h3 className="text-xs font-medium uppercase tracking-[0.18em] text-white/60">
             App &amp; Container Docker
           </h3>
-          <span className="text-xs text-white/55">
-            {runningAppsCount}/{apps.length} in esecuzione
-          </span>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              data-nav-item=""
+              onClick={() => setSortByRam((prev) => !prev)}
+              className={`tv-pill-btn px-3 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                sortByRam
+                  ? "tv-active-light border-white"
+                  : "bg-white/8 border-white/15 text-white/80 hover:text-white"
+              }`}
+            >
+              {sortByRam ? "Ordinati per RAM ↓" : "Ordina per RAM"}
+            </button>
+            <span className="text-xs text-white/55">
+              {runningAppsCount}/{apps.length} in esecuzione
+            </span>
+          </div>
         </div>
 
         {apps.length === 0 ? (

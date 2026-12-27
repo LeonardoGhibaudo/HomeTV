@@ -6,6 +6,7 @@ import { CasaOSScreen } from "./components/CasaOSScreen";
 import { ControlCenter } from "./components/ControlCenter";
 import { DepthBackdrop } from "./components/DepthBackdrop";
 import { LaunchTransition } from "./components/LaunchTransition";
+import { OnboardingWizard } from "./components/OnboardingWizard";
 import { ScreenSaver } from "./components/ScreenSaver";
 import { SettingsModal, SettingsTab } from "./components/SettingsModal";
 import { StartupSplash } from "./components/StartupSplash";
@@ -22,7 +23,9 @@ import {
   deleteApp,
   getApps,
   getCasaosOverview,
+  getJellyfinShelf,
   getRecentApps,
+  getRemoteStatus,
   getSettings,
   getSystemInsights,
   installUpdate,
@@ -32,8 +35,10 @@ import {
   recordRecentApp,
   removeRecentApp,
   saveSettings,
+  syncRemoteServer,
   toggleFullscreen,
 } from "./lib/tauri";
+import { configureUiSounds, playUiSound } from "./lib/sound";
 import {
   ActiveSurface,
   AddModalTab,
@@ -45,9 +50,13 @@ import {
   DEFAULT_SETTINGS,
   FocusZone,
   GridColumnsMode,
+  JellyfinMediaItem,
+  JellyfinShelfData,
   LaunchTransitionState,
   NewAppInput,
   RecentAppEntry,
+  RemoteCommandPayload,
+  RemoteServerStatus,
   SystemInsights,
   SystemStatus,
   UpdateInfo,
@@ -153,6 +162,20 @@ export const App: React.FC = () => {
   const [updateProgress, setUpdateProgress] =
     useState<UpdateProgressEvent | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [jellyfinShelf, setJellyfinShelf] = useState<JellyfinShelfData | null>(
+    null
+  );
+  const [remoteStatus, setRemoteStatus] = useState<RemoteServerStatus | null>(
+    null
+  );
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+  const [casaosSortByRam, setCasaosSortByRam] = useState(false);
+  const [ramWarning, setRamWarning] = useState<{
+    percent: number;
+    usedMb: number;
+    totalMb: number;
+  } | null>(null);
+  const lastRamWarnAtRef = useRef(0);
 
   const [casaosOverview, setCasaosOverview] = useState<CasaOverview | null>(
     null
@@ -234,6 +257,9 @@ export const App: React.FC = () => {
         setSettings(loaded);
         if (!loaded.startup_animation) {
           setSplashPhase("done");
+        }
+        if (!loaded.onboarding_completed) {
+          setIsOnboardingOpen(true);
         }
       })
       .catch(() => {});
@@ -853,13 +879,205 @@ export const App: React.FC = () => {
     };
   }, [settings.auto_check_updates]);
 
-  const handleOpenCasaos = useCallback(() => {
+  const handleOpenCasaos = useCallback((sortByRam = false) => {
     setIsAddModalOpen(false);
     setIsSettingsOpen(false);
     setIsControlCenterOpen(false);
     setIsSwitcherOpen(false);
+    setCasaosSortByRam(sortByRam);
     setIsCasaosOpen(true);
   }, []);
+
+  // Configure zero-asset Web Audio tvOS sounds whenever settings change
+  useEffect(() => {
+    configureUiSounds(settings.ui_sounds_enabled, settings.ui_sounds_volume);
+  }, [settings.ui_sounds_enabled, settings.ui_sounds_volume]);
+
+  // Subtle tvOS focus sound on navigation changes
+  const firstFocusMountRef = useRef(true);
+  useEffect(() => {
+    if (firstFocusMountRef.current) {
+      firstFocusMountRef.current = false;
+      return;
+    }
+    if (splashPhase === "done") {
+      playUiSound("focus");
+    }
+  }, [focusedIndex, topbarIndex, focusZone, splashPhase]);
+
+  // Sync LAN Smartphone Remote server whenever remote settings change
+  useEffect(() => {
+    syncRemoteServer()
+      .then(setRemoteStatus)
+      .catch(() => {
+        void getRemoteStatus().then(setRemoteStatus).catch(() => {});
+      });
+  }, [settings.remote_enabled, settings.remote_port, settings.remote_pin]);
+
+  // Lazy-fetch Dynamic Jellyfin Top Shelf only when Jellyfin is enabled
+  const refreshJellyfinShelf = useCallback(
+    (force = false) => {
+      if (!settings.jellyfin_enabled) {
+        setJellyfinShelf(null);
+        return;
+      }
+      void getJellyfinShelf(force)
+        .then(setJellyfinShelf)
+        .catch(() => {});
+    },
+    [
+      settings.jellyfin_enabled,
+      settings.jellyfin_url,
+      settings.jellyfin_api_key,
+      settings.jellyfin_user_id,
+    ]
+  );
+
+  useEffect(() => {
+    refreshJellyfinShelf(false);
+  }, [refreshJellyfinShelf]);
+
+  // Low-RAM Watchdog (~3 GB PC protection): checks insights passively with 5-min cooldown
+  useEffect(() => {
+    if (!settings.ram_watchdog_enabled || !insights) {
+      setRamWarning(null);
+      return;
+    }
+    if (insights.ram_percent >= settings.ram_watchdog_threshold) {
+      const now = Date.now();
+      if (now - lastRamWarnAtRef.current > 5 * 60 * 1000) {
+        lastRamWarnAtRef.current = now;
+        playUiSound("alert");
+      }
+      setRamWarning({
+        percent: Math.round(insights.ram_percent),
+        usedMb: insights.ram_used_mb,
+        totalMb: insights.ram_total_mb,
+      });
+    } else if (insights.ram_percent < settings.ram_watchdog_threshold - 5) {
+      setRamWarning(null);
+    }
+  }, [
+    insights,
+    settings.ram_watchdog_enabled,
+    settings.ram_watchdog_threshold,
+  ]);
+
+  // Listen for LAN Smartphone Web Remote commands
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    let active = true;
+    import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<RemoteCommandPayload>("hometv://remote-command", (ev) => {
+          if (!active) return;
+          const { action, value } = ev.payload;
+          const fireKey = (key: string) =>
+            window.dispatchEvent(
+              new KeyboardEvent("keydown", { key, bubbles: true })
+            );
+          switch (action) {
+            case "nav_up":
+              fireKey("ArrowUp");
+              break;
+            case "nav_down":
+              fireKey("ArrowDown");
+              break;
+            case "nav_left":
+              fireKey("ArrowLeft");
+              break;
+            case "nav_right":
+              fireKey("ArrowRight");
+              break;
+            case "select":
+              playUiSound("select");
+              fireKey("Enter");
+              break;
+            case "back":
+              playUiSound("back");
+              fireKey("Escape");
+              break;
+            case "home":
+              playUiSound("back");
+              setIsSettingsOpen(false);
+              setIsAddModalOpen(false);
+              setIsCasaosOpen(false);
+              setIsControlCenterOpen(false);
+              setIsSwitcherOpen(false);
+              setIsScreenSaverOpen(false);
+              setFocusZone("grid");
+              setFocusedIndex(0);
+              break;
+            case "open_casaos":
+              handleOpenCasaos(false);
+              break;
+            case "open_screensaver":
+              setIsScreenSaverOpen(true);
+              break;
+            case "open_control_center":
+              setIsControlCenterOpen(true);
+              break;
+            case "open_search":
+              setIsSwitcherOpen(true);
+              break;
+            case "open_settings":
+              handleOpenSettings();
+              break;
+            case "type_text":
+              if (
+                value &&
+                document.activeElement instanceof HTMLInputElement
+              ) {
+                const input = document.activeElement;
+                const setter = Object.getOwnPropertyDescriptor(
+                  window.HTMLInputElement.prototype,
+                  "value"
+                )?.set;
+                setter?.call(input, value);
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+              }
+              break;
+            case "launch_app":
+              if (value) {
+                const targetApp = apps.find((a) => a.id === value);
+                if (targetApp) {
+                  void handleLaunch(targetApp);
+                }
+              }
+              break;
+          }
+        })
+      )
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [apps, handleOpenCasaos, handleOpenSettings]);
+
+  const handleLaunchJellyfinItem = useCallback(
+    (item: JellyfinMediaItem) => {
+      playUiSound("launch");
+      const entry: AppEntry = {
+        id: `jellyfin-${item.id}`,
+        name: item.title,
+        description: item.subtitle,
+        icon: "jellyfin",
+        type: "kiosk_url",
+        target: item.play_url,
+        accent: "#00A4DC",
+      };
+      void launchApp(entry)
+        .then((msg) => showToast(msg))
+        .catch((err) => showToast(String(err), true));
+    },
+    [showToast]
+  );
 
   const handleCloseCasaos = useCallback(() => {
     setIsCasaosOpen(false);
@@ -1274,7 +1492,7 @@ export const App: React.FC = () => {
           activeZone={focusZone}
           topbarIndex={topbarIndex}
           onOpenSearch={handleOpenSearch}
-          onOpenCasaos={handleOpenCasaos}
+          onOpenCasaos={() => handleOpenCasaos(false)}
           onOpenStore={handleOpenStore}
           onOpenAdd={handleOpenManualAdd}
           onOpenSettings={handleOpenSettings}
@@ -1295,10 +1513,12 @@ export const App: React.FC = () => {
             animationsEnabled={settings.animations_enabled}
             reducedEffects={settings.reduced_effects}
             casaosOnline={status.casaos_online}
+            jellyfinShelf={jellyfinShelf}
             onFocusZone={() => setFocusZone("topshelf")}
             onLaunchSelected={handleActivateGrid}
+            onLaunchJellyfinItem={handleLaunchJellyfinItem}
             onOpenAddModal={handleOpenDefaultAdd}
-            onOpenCasaos={handleOpenCasaos}
+            onOpenCasaos={() => handleOpenCasaos(false)}
           />
         )}
 
@@ -1373,14 +1593,16 @@ export const App: React.FC = () => {
             status={status}
             insights={insights}
             insightsLoading={insightsLoading}
+            remoteStatus={remoteStatus}
             onClose={() => setIsControlCenterOpen(false)}
             onRefreshInsights={() => void refreshInsights()}
             onToggleFullscreen={handleToggleFullscreen}
             onOpenScreenSaver={handleOpenScreenSaver}
             onOpenSwitcher={handleOpenSearch}
             onOpenSettings={handleOpenSettings}
-            onOpenCasaos={handleOpenCasaos}
+            onOpenCasaos={() => handleOpenCasaos(false)}
             onChangeSettings={(next) => void handleSettingsChange(next)}
+            onNotify={showToast}
           />
         </div>
       )}
@@ -1406,6 +1628,7 @@ export const App: React.FC = () => {
         <CasaOSScreen
           isOpen={isCasaosOpen}
           isTopSurface={activeSurface === "casaos"}
+          initialSortByRam={casaosSortByRam}
           panelRef={casaosOverlayRef}
           settings={settings}
           overview={casaosOverview}
@@ -1448,10 +1671,13 @@ export const App: React.FC = () => {
             updateError={updateError}
             onCheckForUpdate={() => void handleCheckForUpdate(true, true)}
             onInstallUpdate={() => void handleInstallUpdate()}
+            remoteStatus={remoteStatus}
+            onReplayOnboarding={() => setIsOnboardingOpen(true)}
+            onRefreshJellyfin={() => refreshJellyfinShelf(true)}
             onClose={() => setIsSettingsOpen(false)}
             onChange={(next) => void handleSettingsChange(next)}
             onAppsRestored={handleAppsRestored}
-            onOpenCasaosScreen={handleOpenCasaos}
+            onOpenCasaosScreen={() => handleOpenCasaos(false)}
             onReplayStartup={handleReplayStartup}
             onStartScreenSaver={handleOpenScreenSaver}
           />
@@ -1487,6 +1713,55 @@ export const App: React.FC = () => {
           onComplete={handleSplashComplete}
         />
       )}
+
+      {/* Low-RAM Watchdog Discreet Banner (~3 GB Home Server Protection) */}
+      {ramWarning && !isCasaosOpen && !isScreenSaverOpen && splashPhase === "done" && (
+        <div
+          role="alert"
+          className="fixed bottom-14 right-6 sm:right-10 z-40 liquid-glass-pill px-4 py-2.5 rounded-2xl border-amber-300/45 flex items-center gap-3 animate-shelf-in"
+        >
+          <span className="w-2 h-2 rounded-full bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.9)] shrink-0" />
+          <div className="text-xs">
+            <span className="font-semibold text-amber-100">
+              RAM elevata ({ramWarning.percent}%)
+            </span>
+            <span className="text-white/70 ml-1.5 font-mono">
+              {(ramWarning.usedMb / 1024).toFixed(1)}/
+              {(ramWarning.totalMb / 1024).toFixed(1)} GB
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleOpenCasaos(true)}
+            className="tv-pill-btn tv-active-light px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+          >
+            Gestisci RAM
+          </button>
+          <button
+            type="button"
+            aria-label="Chiudi avviso RAM"
+            onClick={() => setRamWarning(null)}
+            className="text-white/60 hover:text-white text-xs px-1 cursor-pointer"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* v1.0 First-Run Onboarding Wizard */}
+      <OnboardingWizard
+        isOpen={isOnboardingOpen && splashPhase === "done"}
+        settings={settings}
+        remoteStatus={remoteStatus}
+        onChangeSettings={(next) => void handleSettingsChange(next)}
+        onComplete={() => {
+          setIsOnboardingOpen(false);
+          void handleSettingsChange({
+            ...settings,
+            onboarding_completed: true,
+          });
+        }}
+      />
 
       {/* Liquid Glass Toast (z-[60] above modals, drawers, screensaver & splash) */}
       {toast && (

@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import {
   exportSettingsBackup,
+  getJellyfinShelf,
   importSettingsBackup,
   normalizeCasaosHost,
   runSystemDiagnostics,
   testCasaosConnection,
 } from "../lib/tauri";
+import { playUiSound } from "../lib/sound";
 import {
   AnimationIntensity,
   AppEntry,
@@ -20,6 +22,7 @@ import {
   GlassQuality,
   GridColumnsMode,
   GridDensity,
+  RemoteServerStatus,
   ScreensaverDateFormat,
   ScreensaverStyle,
   StartupStyle,
@@ -29,6 +32,7 @@ import {
   WALLPAPER_PRESETS,
 } from "../types";
 import { AppIcon } from "./AppIcon";
+import { QrCode } from "./QrCode";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -50,6 +54,9 @@ interface SettingsModalProps {
   updateError?: string | null;
   onCheckForUpdate?: () => void;
   onInstallUpdate?: () => void;
+  remoteStatus?: RemoteServerStatus | null;
+  onReplayOnboarding?: () => void;
+  onRefreshJellyfin?: () => void;
 }
 
 export type SettingsTab =
@@ -282,9 +289,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   updateError = null,
   onCheckForUpdate,
   onInstallUpdate,
+  remoteStatus = null,
+  onReplayOnboarding,
+  onRefreshJellyfin,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [confirmUpdate, setConfirmUpdate] = useState(false);
+  const [jellyfinTestMsg, setJellyfinTestMsg] = useState<string | null>(null);
+  const [testingJellyfin, setTestingJellyfin] = useState(false);
   const [urlInput, setUrlInput] = useState(
     settings.custom_wallpaper_url?.startsWith("http")
       ? settings.custom_wallpaper_url
@@ -1885,7 +1897,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-semibold text-white">
                           Versione attuale: v
-                          {updateInfo?.current_version || "0.2.1"}
+                          {updateInfo?.current_version || "1.0.0"}
                         </span>
                         {updateInfo && !updateInfo.update_available && (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-100 text-[11px] font-medium">
@@ -2387,6 +2399,259 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     checked={settings.start_fullscreen}
                     onToggle={(v) => update({ start_fullscreen: v })}
                   />
+
+                  {/* 5. v1.0 Living Room Features: UI Sounds, RAM Watchdog, Jellyfin Shelf, LAN Remote */}
+                  <div className="pt-2 space-y-2.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
+                      Suoni UI tvOS &amp; Watchdog RAM (~3 GB)
+                    </h3>
+                    <ToggleRow
+                      label="Suoni UI discreti (tvOS)"
+                      description="Feedback acustico sintetico a 0 KB su focus, selezione e lancio app"
+                      checked={settings.ui_sounds_enabled}
+                      onToggle={(v) => update({ ui_sounds_enabled: v })}
+                    />
+
+                    {settings.ui_sounds_enabled && (
+                      <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="text-white/80 font-medium">
+                            Volume suoni UI ({settings.ui_sounds_volume}%)
+                          </span>
+                          <button
+                            type="button"
+                            data-nav-item
+                            onClick={() => playUiSound("select")}
+                            className="tv-pill-btn px-3 py-1 rounded-full bg-white/12 text-[11px] font-medium text-white cursor-pointer"
+                          >
+                            Prova suono
+                          </button>
+                        </div>
+                        <input
+                          type="range"
+                          data-nav-item
+                          aria-label="Volume suoni UI"
+                          min={5}
+                          max={100}
+                          step={5}
+                          value={settings.ui_sounds_volume}
+                          onChange={(e) =>
+                            update({ ui_sounds_volume: Number(e.target.value) })
+                          }
+                          className="w-full accent-sky-400 cursor-pointer"
+                        />
+                      </div>
+                    )}
+
+                    <ToggleRow
+                      label="Watchdog RAM critica"
+                      description="Mostra un avviso discreto se la RAM supera la soglia, con accesso rapido a CasaOS ordinato per RAM"
+                      checked={settings.ram_watchdog_enabled}
+                      onToggle={(v) => update({ ram_watchdog_enabled: v })}
+                    />
+
+                    {settings.ram_watchdog_enabled && (
+                      <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-white/80 font-medium">
+                            Soglia avviso RAM
+                          </span>
+                          <span className="font-mono text-amber-200">
+                            {settings.ram_watchdog_threshold}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          data-nav-item
+                          aria-label="Soglia avviso RAM"
+                          min={60}
+                          max={95}
+                          step={5}
+                          value={settings.ram_watchdog_threshold}
+                          onChange={(e) =>
+                            update({
+                              ram_watchdog_threshold: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Jellyfin Dynamic Top Shelf */}
+                  <div className="pt-2 space-y-2.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
+                      Top Shelf Dinamica Jellyfin
+                    </h3>
+                    <ToggleRow
+                      label="Mostra 'Continua a guardare' da Jellyfin"
+                      description="Mostra le copertine recenti e i progressi nella Top Shelf quando selezioni Jellyfin"
+                      checked={settings.jellyfin_enabled}
+                      onToggle={(v) => update({ jellyfin_enabled: v })}
+                    />
+                    {settings.jellyfin_enabled && (
+                      <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <label className="block">
+                            <span className="text-xs font-medium text-white/75">
+                              URL Server Jellyfin
+                            </span>
+                            <input
+                              type="text"
+                              data-nav-item
+                              value={settings.jellyfin_url}
+                              onChange={(e) =>
+                                update({ jellyfin_url: e.target.value })
+                              }
+                              placeholder="http://127.0.0.1:8096"
+                              className="mt-1.5 w-full rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/60"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-xs font-medium text-white/75">
+                              API Key Jellyfin
+                            </span>
+                            <input
+                              type="password"
+                              data-nav-item
+                              value={settings.jellyfin_api_key}
+                              onChange={(e) =>
+                                update({ jellyfin_api_key: e.target.value })
+                              }
+                              placeholder="Chiave API Jellyfin"
+                              className="mt-1.5 w-full rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/60"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-white/55">
+                            {jellyfinTestMsg ||
+                              "Dashboard Jellyfin → Avanzate → Chiavi API"}
+                          </span>
+                          <button
+                            type="button"
+                            data-nav-item
+                            aria-disabled={testingJellyfin}
+                            onClick={async () => {
+                              if (testingJellyfin) return;
+                              setTestingJellyfin(true);
+                              setJellyfinTestMsg(null);
+                              try {
+                                const data = await getJellyfinShelf(true);
+                                setJellyfinTestMsg(
+                                  data.connected
+                                    ? `Connesso! ${data.resume_items.length} da riprendere, ${data.latest_items.length} recenti.`
+                                    : data.error || "Jellyfin non raggiungibile."
+                                );
+                                onRefreshJellyfin?.();
+                              } catch (err) {
+                                setJellyfinTestMsg(String(err));
+                              } finally {
+                                setTestingJellyfin(false);
+                              }
+                            }}
+                            className="tv-pill-btn liquid-glass-pill px-3.5 py-1.5 rounded-full text-xs font-semibold text-white cursor-pointer shrink-0"
+                          >
+                            {testingJellyfin ? "Verifica..." : "Testa Jellyfin"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Smartphone LAN Web Remote */}
+                  <div className="pt-2 space-y-2.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
+                      Telecomando Smartphone in LAN
+                    </h3>
+                    <ToggleRow
+                      label="Attiva server Telecomando Web"
+                      description="Controlla frecce, tastiera, volume e app dal telefono sulla stessa Wi-Fi"
+                      checked={settings.remote_enabled}
+                      onToggle={(v) => update({ remote_enabled: v })}
+                    />
+                    {settings.remote_enabled && (
+                      <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+                        <div className="space-y-3 flex-1 w-full">
+                          <div className="grid grid-cols-2 gap-3">
+                            <label className="block">
+                              <span className="text-xs font-medium text-white/75">
+                                Porta LAN
+                              </span>
+                              <input
+                                type="number"
+                                data-nav-item
+                                min={1024}
+                                max={65535}
+                                value={settings.remote_port}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (v >= 1024 && v <= 65535) {
+                                    update({ remote_port: v });
+                                  }
+                                }}
+                                className="mt-1.5 w-full rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/60"
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="text-xs font-medium text-white/75">
+                                PIN opzionale (4 cifre)
+                              </span>
+                              <input
+                                type="text"
+                                data-nav-item
+                                maxLength={8}
+                                value={settings.remote_pin}
+                                onChange={(e) =>
+                                  update({
+                                    remote_pin: e.target.value.replace(/\D/g, ""),
+                                  })
+                                }
+                                placeholder="es. 4821"
+                                className="mt-1.5 w-full rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/60"
+                              />
+                            </label>
+                          </div>
+                          <div className="text-xs font-mono text-sky-200 break-all">
+                            {remoteStatus?.url ||
+                              `http://192.168.1.148:${settings.remote_port}${
+                                settings.remote_pin
+                                  ? `/?pin=${settings.remote_pin}`
+                                  : ""
+                              }`}
+                          </div>
+                        </div>
+                        <QrCode
+                          value={
+                            remoteStatus?.url ||
+                            `http://192.168.1.148:${settings.remote_port}${
+                              settings.remote_pin
+                                ? `/?pin=${settings.remote_pin}`
+                                : ""
+                            }`
+                          }
+                          size={120}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {onReplayOnboarding && (
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        data-nav-item
+                        onClick={() => {
+                          handleCloseSafely();
+                          onReplayOnboarding();
+                        }}
+                        className="tv-pill-btn liquid-glass-pill px-4 py-2 rounded-full text-xs font-medium text-white cursor-pointer"
+                      >
+                        Rivedi Wizard di Benvenuto v1.0
+                      </button>
+                    </div>
+                  )}
 
                   {configPath && (
                     <div className="py-3 px-4 rounded-2xl bg-black/30 border border-white/10 text-xs text-white/60 font-mono truncate">

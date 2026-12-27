@@ -2,7 +2,10 @@ mod apps;
 mod casaos;
 mod catalog;
 mod desktop;
+mod hardware;
+mod jellyfin;
 mod launcher;
+mod remote;
 mod settings;
 mod system;
 mod telemetry;
@@ -27,7 +30,14 @@ use desktop::{
     discover_desktop_apps_in_dirs, import_desktop_app_to_path, xdg_desktop_dirs, DesktopAppEntry,
     DesktopImportInput,
 };
+use hardware::{
+    get_audio_state_blocking, get_lan_info_blocking, perform_power_action_blocking,
+    set_audio_sink_blocking, set_audio_volume_blocking, toggle_audio_mute_blocking, AudioState,
+    LanInfo, PowerAction, PowerActionResult,
+};
+use jellyfin::{fetch_jellyfin_shelf_blocking, JellyfinShelfData};
 use launcher::launch_app_entry_with_exit;
+use remote::RemoteServerStatus;
 use settings::{
     build_settings_backup_json, load_or_init_settings, parse_settings_backup_json,
     save_settings_to_path, AppSettings, SettingsBackupImportResult,
@@ -475,6 +485,132 @@ async fn install_update(
     Ok(result)
 }
 
+#[tauri::command]
+async fn get_audio_state() -> Result<AudioState, String> {
+    tauri::async_runtime::spawn_blocking(get_audio_state_blocking)
+        .await
+        .map_err(|e| format!("Errore lettura stato audio: {e}"))
+}
+
+#[tauri::command]
+async fn set_audio_volume(percent: u8) -> Result<AudioState, String> {
+    tauri::async_runtime::spawn_blocking(move || set_audio_volume_blocking(percent))
+        .await
+        .map_err(|e| format!("Errore impostazione volume: {e}"))?
+}
+
+#[tauri::command]
+async fn toggle_audio_mute() -> Result<AudioState, String> {
+    tauri::async_runtime::spawn_blocking(toggle_audio_mute_blocking)
+        .await
+        .map_err(|e| format!("Errore toggle muto: {e}"))?
+}
+
+#[tauri::command]
+async fn set_audio_sink(sink_name: String) -> Result<AudioState, String> {
+    tauri::async_runtime::spawn_blocking(move || set_audio_sink_blocking(&sink_name))
+        .await
+        .map_err(|e| format!("Errore cambio uscita audio: {e}"))?
+}
+
+#[tauri::command]
+async fn perform_power_action(
+    app: AppHandle,
+    action: PowerAction,
+) -> Result<PowerActionResult, String> {
+    let result = tauri::async_runtime::spawn_blocking(move || perform_power_action_blocking(action))
+        .await
+        .map_err(|e| format!("Errore comando alimentazione: {e}"))??;
+
+    if result.exiting_app {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(350));
+            app.exit(0);
+        });
+    }
+
+    Ok(result)
+}
+
+#[tauri::command]
+async fn get_lan_info() -> Result<LanInfo, String> {
+    tauri::async_runtime::spawn_blocking(get_lan_info_blocking)
+        .await
+        .map_err(|e| format!("Errore lettura IP LAN: {e}"))
+}
+
+#[tauri::command]
+async fn get_jellyfin_shelf(
+    state: State<'_, Arc<AppState>>,
+    force: Option<bool>,
+) -> Result<JellyfinShelfData, String> {
+    let state = Arc::clone(&state);
+    let force = force.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = {
+            let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+            load_or_init_settings(&state.settings_path)
+        };
+        if !s.jellyfin_enabled {
+            return JellyfinShelfData {
+                connected: false,
+                server_url: s.jellyfin_url,
+                resume_items: Vec::new(),
+                latest_items: Vec::new(),
+                error: None,
+            };
+        }
+        fetch_jellyfin_shelf_blocking(
+            &state.jellyfin_cache,
+            &s.jellyfin_url,
+            &s.jellyfin_api_key,
+            &s.jellyfin_user_id,
+            force,
+        )
+    })
+    .await
+    .map_err(|e| format!("Errore caricamento Top Shelf Jellyfin: {e}"))
+}
+
+#[tauri::command]
+async fn get_remote_status(state: State<'_, Arc<AppState>>) -> Result<RemoteServerStatus, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = {
+            let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+            load_or_init_settings(&state.settings_path)
+        };
+        state.remote_manager.status(s.remote_port, &s.remote_pin)
+    })
+    .await
+    .map_err(|e| format!("Errore stato telecomando LAN: {e}"))
+}
+
+#[tauri::command]
+async fn sync_remote_server(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<RemoteServerStatus, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = {
+            let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+            load_or_init_settings(&state.settings_path)
+        };
+        let apps_path = state.apps_path.clone();
+        let app_handle = app.clone();
+        state
+            .remote_manager
+            .sync(s.remote_enabled, s.remote_port, s.remote_pin, apps_path, move |cmd| {
+                if let Some(win) = app_handle.get_webview_window("main") {
+                    let _ = win.emit("hometv://remote-command", cmd);
+                }
+            })
+    })
+    .await
+    .map_err(|e| format!("Errore avvio telecomando LAN: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -485,6 +621,21 @@ pub fn run() {
                 let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
                 load_or_init_settings(&state.settings_path)
             };
+            if initial_settings.remote_enabled {
+                let apps_path_clone = state.apps_path.clone();
+                let handle = app.handle().clone();
+                let _ = state.remote_manager.sync(
+                    true,
+                    initial_settings.remote_port,
+                    initial_settings.remote_pin.clone(),
+                    apps_path_clone,
+                    move |cmd| {
+                        if let Some(win) = handle.get_webview_window("main") {
+                            let _ = win.emit("hometv://remote-command", cmd);
+                        }
+                    },
+                );
+            }
             app.manage(state);
 
             if let Some(win) = app.get_webview_window("main") {
@@ -524,7 +675,16 @@ pub fn run() {
             import_settings_backup,
             run_system_diagnostics,
             check_for_update,
-            install_update
+            install_update,
+            get_audio_state,
+            set_audio_volume,
+            toggle_audio_mute,
+            set_audio_sink,
+            perform_power_action,
+            get_lan_info,
+            get_jellyfin_shelf,
+            get_remote_status,
+            sync_remote_server
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeTV");

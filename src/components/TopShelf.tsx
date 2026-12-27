@@ -1,5 +1,5 @@
 import React from "react";
-import { AppEntry } from "../types";
+import { AppEntry, JellyfinMediaItem, JellyfinShelfData } from "../types";
 
 interface TopShelfProps {
   selectedApp: AppEntry | null;
@@ -9,8 +9,10 @@ interface TopShelfProps {
   animationsEnabled?: boolean;
   reducedEffects?: boolean;
   casaosOnline?: boolean;
+  jellyfinShelf?: JellyfinShelfData | null;
   onFocusZone?: () => void;
   onLaunchSelected: () => void;
+  onLaunchJellyfinItem?: (item: JellyfinMediaItem) => void;
   onOpenAddModal: () => void;
   onOpenCasaos?: () => void;
 }
@@ -33,8 +35,10 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
     animationsEnabled = true,
     reducedEffects = false,
     casaosOnline,
+    jellyfinShelf = null,
     onFocusZone,
     onLaunchSelected,
+    onLaunchJellyfinItem,
     onOpenAddModal,
     onOpenCasaos,
   }) => {
@@ -99,13 +103,34 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
     const isCasaosApp =
       selectedApp.id === "casaos" ||
       selectedApp.name.toLowerCase().includes("casaos");
+    const isJellyfinApp =
+      selectedApp.id.toLowerCase() === "jellyfin" ||
+      selectedApp.icon.toLowerCase() === "jellyfin" ||
+      selectedApp.name.toLowerCase().includes("jellyfin");
+
+    const jellyfinItems =
+      isJellyfinApp && jellyfinShelf?.connected
+        ? [
+            ...jellyfinShelf.resume_items,
+            ...jellyfinShelf.latest_items.filter(
+              (l) => !jellyfinShelf.resume_items.some((r) => r.id === l.id)
+            ),
+          ].slice(0, 5)
+        : [];
 
     return (
       <section
         aria-label="Top Shelf"
-        className="relative z-20 flex items-end px-6 sm:px-8 lg:px-14 pt-3 pb-4 h-[164px] sm:h-[188px] lg:h-[222px] xl:h-[244px] shrink-0"
+        className={`relative z-20 flex items-end px-6 sm:px-8 lg:px-14 pt-3 pb-4 shrink-0 ${
+          jellyfinItems.length > 0
+            ? "min-h-[210px] lg:min-h-[260px]"
+            : "h-[164px] sm:h-[188px] lg:h-[222px] xl:h-[244px]"
+        }`}
       >
-        <div key={selectedApp.id} className={`max-w-2xl ${entranceClass}`}>
+        <div
+          key={selectedApp.id}
+          className={`${jellyfinItems.length > 0 ? "w-full max-w-4xl" : "max-w-2xl"} ${entranceClass}`}
+        >
           <div className="flex flex-wrap items-center gap-2 mb-2 lg:mb-3">
             <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium tracking-wider uppercase text-white">
               <span
@@ -215,6 +240,58 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
                 : "Invio / Gamepad A: Avvia · Canc: Rimuovi"}
             </span>
           </div>
+
+          {/* Dynamic Apple TV Jellyfin Shelf */}
+          {jellyfinItems.length > 0 && (
+            <div className="mt-3.5 pt-3 border-t border-white/12">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-sky-200/90">
+                  {jellyfinShelf && jellyfinShelf.resume_items.length > 0
+                    ? "Continua a guardare · Jellyfin"
+                    : "Aggiunti di recente · Jellyfin"}
+                </span>
+              </div>
+              <div className="flex items-stretch gap-3 overflow-x-auto tv-scroll pb-1">
+                {jellyfinItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onLaunchJellyfinItem?.(item)}
+                    className="tv-pill-btn group relative w-40 sm:w-44 aspect-video rounded-2xl overflow-hidden border border-white/20 hover:border-white/80 text-left shrink-0 cursor-pointer bg-black/55"
+                  >
+                    <img
+                      src={item.image_url}
+                      alt={item.title}
+                      loading="lazy"
+                      className="absolute inset-0 w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
+                    <div className="relative z-10 h-full flex flex-col justify-end p-2.5">
+                      <div className="text-xs font-semibold text-white truncate">
+                        {item.title}
+                      </div>
+                      <div className="text-[10px] text-white/75 truncate">
+                        {item.subtitle}
+                      </div>
+                      {item.progress_percent > 0 && (
+                        <div className="mt-1.5 h-1 rounded-full bg-white/25 overflow-hidden">
+                          <div
+                            className="h-full w-full rounded-full bg-sky-400 origin-left"
+                            style={{
+                              transform: `scaleX(${Math.max(
+                                0.04,
+                                item.progress_percent / 100
+                              )})`,
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </section>
     );
