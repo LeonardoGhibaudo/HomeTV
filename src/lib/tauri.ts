@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   AppEntry,
+  AppSettings,
   CatalogItem,
   DEFAULT_PRESETS,
+  DEFAULT_SETTINGS,
   DesktopAppEntry,
   DesktopImportInput,
   InstallCatalogInput,
@@ -17,6 +19,7 @@ import {
 } from "../types";
 
 const STORAGE_KEY = "hometv_apps_fallback";
+const SETTINGS_STORAGE_KEY = "hometv_settings_fallback";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -549,4 +552,25 @@ export async function importDesktopApp(
   const updated = [...current, added];
   writeFallbackApps(updated);
   return updated;
+}
+
+export async function getSettings(): Promise<AppSettings> {
+  if (isTauriRuntime()) {
+    return invoke<AppSettings>("get_settings");
+  }
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export async function saveSettings(settings: AppSettings): Promise<AppSettings> {
+  if (isTauriRuntime()) {
+    return invoke<AppSettings>("save_settings", { settings });
+  }
+  localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  return settings;
 }

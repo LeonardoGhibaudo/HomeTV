@@ -124,6 +124,112 @@ export interface DesktopImportInput {
 
 export type AddModalTab = "store" | "desktop" | "manual";
 
+export type WallpaperPresetId =
+  | "tokyo"
+  | "kyoto-neon"
+  | "fuji-aurora"
+  | "midnight-ocean"
+  | "obsidian-prism"
+  | "custom";
+
+export type ClockStyle = "depth" | "compact";
+export type GlassQuality = "ultra" | "balanced" | "performance";
+export type AccentMode = "auto" | "custom";
+export type GridColumnsMode = "auto" | "3" | "4" | "5";
+export type StartupStyle = "gemini_tvos" | "minimal";
+
+export interface AppSettings {
+  wallpaper_preset: WallpaperPresetId;
+  custom_wallpaper_url?: string;
+  wallpaper_dim: number;
+  show_clock: boolean;
+  clock_depth_effect: boolean;
+  clock_24h: boolean;
+  clock_style: ClockStyle;
+  glass_quality: GlassQuality;
+  accent_mode: AccentMode;
+  custom_accent: string;
+  show_top_shelf: boolean;
+  grid_columns: GridColumnsMode;
+  show_card_labels: boolean;
+  show_hints_bar: boolean;
+  startup_animation: boolean;
+  startup_style: StartupStyle;
+  start_fullscreen: boolean;
+  casaos_port: number;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  wallpaper_preset: "tokyo",
+  custom_wallpaper_url: undefined,
+  wallpaper_dim: 32,
+  show_clock: true,
+  clock_depth_effect: true,
+  clock_24h: true,
+  clock_style: "depth",
+  glass_quality: "ultra",
+  accent_mode: "auto",
+  custom_accent: "#38BDF8",
+  show_top_shelf: true,
+  grid_columns: "auto",
+  show_card_labels: true,
+  show_hints_bar: true,
+  startup_animation: true,
+  startup_style: "gemini_tvos",
+  start_fullscreen: true,
+  casaos_port: 80,
+};
+
+export interface WallpaperPresetMeta {
+  id: Exclude<WallpaperPresetId, "custom">;
+  name: string;
+  subtitle: string;
+  preview: string;
+  supportsDepth: boolean;
+}
+
+export const WALLPAPER_PRESETS: WallpaperPresetMeta[] = [
+  {
+    id: "tokyo",
+    name: "Tokyo Twilight",
+    subtitle: "Aerial photo · Depth Effect",
+    preview: "url('/tokyo-bg.jpg') center/cover no-repeat",
+    supportsDepth: true,
+  },
+  {
+    id: "kyoto-neon",
+    name: "Kyoto Neon Rain",
+    subtitle: "Warm crimson & indigo mist",
+    preview:
+      "radial-gradient(ellipse 70% 60% at 75% 22%, rgba(244,63,94,0.52), transparent 62%), radial-gradient(ellipse 65% 55% at 20% 75%, rgba(99,102,241,0.45), transparent 64%), linear-gradient(160deg, #0b0716 0%, #170d26 52%, #070912 100%)",
+    supportsDepth: false,
+  },
+  {
+    id: "fuji-aurora",
+    name: "Fuji Aurora",
+    subtitle: "Gemini cyan & violet glow",
+    preview:
+      "radial-gradient(ellipse 75% 52% at 68% 18%, rgba(36,193,224,0.48), transparent 60%), radial-gradient(ellipse 60% 50% at 28% 34%, rgba(155,114,203,0.46), transparent 64%), linear-gradient(175deg, #050d1a 0%, #0b132b 52%, #05070e 100%)",
+    supportsDepth: false,
+  },
+  {
+    id: "midnight-ocean",
+    name: "Midnight Pacific",
+    subtitle: "Deep slate & sapphire",
+    preview:
+      "radial-gradient(ellipse 75% 55% at 80% 15%, rgba(56,189,248,0.36), transparent 64%), radial-gradient(ellipse 65% 50% at 15% 80%, rgba(14,116,144,0.38), transparent 62%), linear-gradient(180deg, #040b14 0%, #081829 55%, #03070e 100%)",
+    supportsDepth: false,
+  },
+  {
+    id: "obsidian-prism",
+    name: "Obsidian Minimal",
+    subtitle: "Ultra-dark · OLED friendly",
+    preview:
+      "radial-gradient(ellipse 65% 45% at 50% 0%, rgba(148,163,184,0.2), transparent 62%), linear-gradient(180deg, #0a0c12 0%, #05060a 65%, #020306 100%)",
+    supportsDepth: false,
+  },
+];
+
 export const SMART_TV_USER_AGENT =
   "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36";
 

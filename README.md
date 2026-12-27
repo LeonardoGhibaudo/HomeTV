@@ -1,139 +1,136 @@
 # HomeTV
 
-**Trasforma un vecchio PC Linux con CasaOS in una Smart TV elegante e leggerissima, in stile Apple TV (tvOS) e Google TV.**
+**Turn any old Linux PC running CasaOS into a sleek, ultra-lightweight Apple TV / Google TV living-room experience.**
 
-HomeTV è un launcher desktop a schermo intero costruito con **Tauri v2, React, TypeScript e Tailwind CSS**, progettato fin dal primo giorno per girare su hardware datato con pochissima RAM — mentre **CasaOS**, Docker, Jellyfin e gli altri servizi domestici girano in background.
-
----
-
-## Il concetto di HomeTV
-
-Molti home server domestici girano su vecchi mini-PC, laptop riciclati o desktop collegati alla TV del salotto via HDMI con Linux e **CasaOS**. Usare un desktop tradizionale dal divano con mouse e tastiera è scomodo, mentre i launcher basati su Electron consumano centinaia di MB di RAM preziosa.
-
-**HomeTV** risolve entrambi i problemi:
-- **Zero Electron, minima RAM**: usa la WebView di sistema tramite **Tauri v2** e un backend **Rust** compilato con profilo `opt-level = "z"`, LTO e sole 3 dipendenze principali (`tauri`, `serde`, `serde_json`).
-- **Esperienza da salotto (10-foot UI)**: si apre direttamente a **schermo intero** con una breve animazione di avvio, navigabile al 100% da **controller Xbox (Gamepad API)**, telecomando/tastiera o mouse.
-- **Estetica Apple TV (tvOS) + Liquid Glass**: sfondo cinematografico di **Tokyo al crepuscolo** con **Depth Effect reale sull'orologio** (le cifre scorrono dietro la cuspide della Tokyo Tower), riga superiore **Top Shelf**, card 16:9 in vetro traslucido con animazioni GPU-composited (`transform` e `opacity`) e indicatore discreto di stato **Rete / CasaOS**.
-- **Espandibile come una Google TV**: oltre ai preset pronti (**Jellyfin**, **YouTube TV** con User-Agent Smart TV, **CasaOS**), include uno **Store integrato** per installare app Linux reali (`flatpak`, `apt`, `dnf`, `pacman`) o preset Web App TV, e un importatore automatico delle app Linux già presenti sul PC (`.desktop`).
+HomeTV is a fullscreen Linux desktop launcher built with **Tauri v2, React, TypeScript, and Tailwind CSS**. It is engineered from the ground up for **minimal RAM and CPU usage** on older hardware, leaving your resources free for **CasaOS**, Docker containers, Jellyfin, and local media services running in the background.
 
 ---
 
-## Funzionalità principali
+## The Concept
 
-- **Schermo intero automatico e Startup Splash**: animazione di avvio Liquid Glass fluida e saltabile con qualsiasi tasto/pulsante.
-- **Sfondo Tokyo Aerial + Depth Effect**: orologio digitale integrato dietro la Tokyo Tower; consuma ~0% CPU a riposo.
-- **Top Shelf & Griglia 16:9 Liquid Glass**: focus fluido con sollevamento e glow basato sul colore dell'app, ottimizzato per GPU integrate datate.
-- **Store & Gestione App (`apps.json`)**:
-  - **Catalogo & Store**: 20 app pronte tra Web App TV (Jellyfin, Emby, Plex, YouTube TV, Twitch, Spotify, Netflix, Prime Video, ecc.) e app Linux native installabili via Flatpak o gestore pacchetti di sistema.
-  - **Importazione `.desktop`**: rileva automaticamente le applicazioni Linux installate sul sistema XDG e le aggiunge con un clic.
-  - **Modulo manuale**: aggiungi qualsiasi URL in modalità `kiosk_url` (con User-Agent personalizzabile, es. Smart TV) o qualsiasi eseguibile Linux (`command`, es. `jellyfin-media-player`).
-- **Navigazione completa**:
-  - **Tastiera / Telecomando**: `↑ ↓ ← →` per navigare, `Invio` per avviare, `Esc` per tornare indietro/chiudere modali, `A` o `+` per aprire lo Store/Aggiungi App, `Canc` per rimuovere la card selezionata, `F11` per attivare/disattivare lo schermo intero.
-  - **Controller Xbox (Gamepad API)**: D-Pad / Stick sinistro per navigare, `A` per avviare, `B` per tornare indietro, `Y` per aprire Aggiungi App / Store. Il polling del controller si attiva **solo** quando un gamepad è collegato.
-- **Avvio ottimizzato per poca RAM**:
-  - Le Web App (`kiosk_url`) vengono lanciate in Chromium/Chrome/Brave con `--kiosk --app=...` e flag a basso consumo (`--renderer-process-limit=2`, `--disable-extensions`, `--disable-sync`, `--disable-background-networking`), con fallback automatico su Firefox `--kiosk`.
-  - Stato **Rete** e **CasaOS** (`127.0.0.1:80`) verificato con probe TCP concorrenti a basso overhead e cache TTL da 10 secondi.
+Many home servers run on repurposed mini-PCs, old laptops, or quiet desktops plugged into a living-room TV via HDMI with Linux and **CasaOS**. Navigating a traditional desktop OS from the couch is clunky, while Electron-based launchers eat hundreds of megabytes of RAM before you even play a movie.
+
+**HomeTV** solves both problems:
+- **No Electron, Tiny Footprint**: Powered by **Tauri v2** (native system WebView) and a lean **Rust** backend compiled with `opt-level = "z"`, LTO, and just 3 core crates (`tauri`, `serde`, `serde_json`). The `.deb` package is under **2 MB**.
+- **True 10-Foot Living-Room UI**: Launches directly into **fullscreen** with a cinematic **Apple tvOS × Gemini Intelligence** startup sequence, fully controllable via **Xbox / standard gamepads (Gamepad API)**, keyboard/remote, or mouse.
+- **Apple tvOS Liquid Glass + Depth Effect**: Ships with a twilight **Tokyo Aerial** wallpaper featuring a pixel-aligned **Depth Effect clock** (numerals sit behind the illuminated Tokyo Tower spire), a floating **Top Shelf**, and 16:9 **Liquid Glass** app cards with strictly GPU-composited (`transform` & `opacity`) animations.
+- **Expandable Like Google TV**: Comes pre-seeded with **Jellyfin**, **YouTube TV** (with a Smart TV User-Agent), and **CasaOS**, plus a built-in **App Store & Catalog**, automatic Linux **`.desktop` app importer**, and manual URL/command entry.
+- **Deeply Customizable**: Includes a full **Settings** panel (`settings.json`) for wallpaper presets, custom local/URL wallpapers, Liquid Glass performance tiers, clock styles, grid density, accent themes, and startup animation preferences.
 
 ---
 
-## Installazione su Linux
+## Key Features
 
-Scarica l'ultima versione dalla pagina **[Releases](../../releases)**:
+### Cinematic Startup & Fullscreen Boot
+- Automatically opens in **fullscreen** (configurable in Settings).
+- Features an **Apple tvOS × Gemini Intelligence** startup animation (iridescent orbiting prism aurora, Pixel-style perimeter glow, Liquid Glass emblem with diagonal specular sweep, and 4-point Gemini spark) — skippable anytime via keyboard, click, or gamepad, and automatically shortened when `prefers-reduced-motion` is enabled.
 
-### Opzione 1 — AppImage (universale, consigliata)
+### Customizable Wallpapers & Depth Effect Clock
+- **5 Built-in Presets**: *Tokyo Twilight* (real aerial photo with Tokyo Tower Depth Effect), *Kyoto Neon Rain*, *Fuji Aurora*, *Midnight Pacific*, and *Obsidian Minimal*.
+- **Custom Wallpaper**: Upload any local image from disk (automatically resized and compressed to keep RAM low) or paste any `http(s)://` image URL.
+- **Tunable Readability**: Adjustable background dimmer slider, toggleable Depth Effect, 24h/12h clock format, and *Hero* vs *Compact* clock styles.
+
+### Liquid Glass & Low-RAM Performance Modes
+- **3 Liquid Glass Quality Tiers**: *Ultra Glass* (full blur & saturation), *Balanced* (lighter blur for older integrated GPUs), and *Performance* (zero `backdrop-filter` blur for maximum frame rate on vintage hardware).
+- **Custom Layout**: Choose auto or fixed grid columns (`3`, `4`, `5`), toggle Top Shelf, card labels, bottom hints bar, and auto vs fixed accent color.
+- **Optimized Rust Backend**:
+  - Concurrent TCP probes with a 300ms timeout and 10-second TTL cache for **Network** and **CasaOS** status (customizable CasaOS port).
+  - Low-RAM Chromium kiosk launch flags (`--kiosk --app=... --renderer-process-limit=2 --disable-extensions --disable-sync --disable-background-networking`) with automatic Firefox `--kiosk` fallback.
+  - Background child-process reaper to prevent zombie processes.
+
+### Built-in App Store & `.desktop` Importer
+- **Catalog & Store**: 20 curated apps across TV Web App presets (Jellyfin, Plex, Emby, YouTube TV, Twitch, CasaOS, Home Assistant, Immich, Navidrome, Nextcloud) and native Linux apps (Kodi, Jellyfin Media Player, VLC, MPV, Moonlight, RetroArch, Steam, Spotify, Firefox, qBittorrent) installable via `flatpak`, `apt`, `dnf`, or `pacman`.
+- **Linux `.desktop` Importer**: Scans XDG application directories so you can add already-installed Linux software to your TV grid in one click.
+- **Manual Entry**: Add any `kiosk_url` (with optional Smart TV User-Agent) or native Linux `command`.
+
+---
+
+## Controls
+
+| Action | Keyboard / Remote | Xbox / Gamepad |
+| --- | --- | --- |
+| Navigate grid | `↑` `↓` `←` `→` | D-Pad / Left Stick |
+| Launch / Select | `Enter` / `Space` | `A` |
+| Back / Close modal | `Esc` | `B` |
+| Open Store / Add App | `A` or `+` | `Y` |
+| Open Settings | `S` | *(via Status Bar)* |
+| Remove focused app | `Delete` / `Backspace` | *(via card `×`)* |
+| Toggle Fullscreen | `F11` | — |
+
+*(Gamepad polling only activates when a controller is connected — 0% idle CPU overhead otherwise.)*
+
+---
+
+## Installation on Linux
+
+Download the latest Linux release from the **[Releases](../../releases)** page:
+
+### Option 1 — `.deb` Package (Recommended for Debian / Ubuntu / CasaOS)
+```bash
+sudo apt install ./HomeTV_*_amd64.deb
+```
+
+### Option 2 — `.AppImage` (Universal Linux)
 ```bash
 chmod +x HomeTV_*_amd64.AppImage
 ./HomeTV_*_amd64.AppImage
 ```
 
-### Opzione 2 — Pacchetto `.deb` (Debian / Ubuntu / CasaOS)
+### Option 3 — `.rpm` Package (Fedora / RHEL)
 ```bash
-sudo apt install ./HomeTV_*_amd64.deb
+sudo dnf install ./HomeTV-*.x86_64.rpm
 ```
 
-### Requisiti consigliati su Linux
-Per aprire le Web App (`kiosk_url`) in modalità schermo intero, assicurati di avere Chromium (o Chrome/Brave/Firefox) installato:
+### Recommended Runtime Dependencies
+To launch `kiosk_url` web apps in fullscreen kiosk mode, install Chromium (or Chrome, Brave, or Firefox):
 ```bash
 sudo apt update && sudo apt install -y chromium
 ```
-
-Per installare app Linux direttamente dallo Store integrato, è consigliato `flatpak` (in alternativa HomeTV rileva automaticamente `apt`, `dnf` o `pacman`).
-
----
-
-## Configurazione (`apps.json`)
-
-Al primo avvio, HomeTV crea automaticamente il file di configurazione in:
-```
-~/.config/com.hometv.launcher/apps.json
-```
-
-Puoi modificarlo direttamente dalla UI oppure a mano. Esempio di struttura (vedi anche [`apps.example.json`](./apps.example.json)):
-```json
-[
-  {
-    "id": "jellyfin",
-    "name": "Jellyfin",
-    "description": "La tua libreria locale di film, serie TV e musica senza limiti.",
-    "icon": "jellyfin",
-    "type": "kiosk_url",
-    "target": "http://localhost:8096",
-    "accent": "#00A4DC"
-  },
-  {
-    "id": "youtube-tv",
-    "name": "YouTube TV",
-    "description": "Interfaccia Smart TV ottimizzata per telecomando e controller.",
-    "icon": "youtube",
-    "type": "kiosk_url",
-    "target": "https://www.youtube.com/tv",
-    "user_agent": "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36",
-    "accent": "#FF2438"
-  },
-  {
-    "id": "casaos",
-    "name": "CasaOS",
-    "description": "Pannello di controllo del server domestico, Docker e archiviazione.",
-    "icon": "casaos",
-    "type": "kiosk_url",
-    "target": "http://localhost",
-    "accent": "#2496ED"
-  }
-]
-```
-
-### Variabili d'ambiente opzionali
-- `HOMETV_APPS_FILE`: percorso personalizzato per `apps.json`.
-- `HOMETV_BROWSER`: percorso o nome del browser da usare per le app `kiosk_url` (es. `chromium`, `google-chrome`, `firefox`).
+To install Linux apps directly from the built-in Store, `flatpak` is recommended (HomeTV also auto-detects `apt`, `dnf`, and `pacman`).
 
 ---
 
-## Compilazione da sorgente
+## Configuration Files
 
-### Dipendenze di sistema su Debian / Ubuntu / CasaOS
+HomeTV stores its local configuration in your standard XDG config directory:
+- **Apps list**: `~/.config/com.hometv.launcher/apps.json`
+- **Settings**: `~/.config/com.hometv.launcher/settings.json`
+
+See [`apps.example.json`](./apps.example.json) for a sample app list schema.
+
+### Optional Environment Variables
+- `HOMETV_APPS_FILE`: Custom file path for `apps.json` (`settings.json` is stored alongside it).
+- `HOMETV_BROWSER`: Explicit browser binary or path for `kiosk_url` apps (e.g., `chromium`, `google-chrome`, `firefox`).
+
+---
+
+## Building from Source
+
+### Linux System Dependencies (Debian / Ubuntu)
 ```bash
 sudo apt update
 sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
   libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 ```
 
-### Comandi di sviluppo e build
+### Development, Tests & Release Build
 ```bash
-# Installa le dipendenze frontend
+# Install frontend dependencies
 npm install
 
-# Avvio in modalità sviluppo
+# Run in development mode
 npm run tauri dev
 
-# Test unitari backend Rust
+# Run frontend production build and Rust unit tests
+npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
 
-# Build di produzione (.AppImage, .deb, .rpm su Linux)
+# Build Linux release bundles (.AppImage, .deb, .rpm)
 npm run tauri build
 ```
 
 ---
 
-## Licenza
+## License
 
-Distribuito sotto licenza [MIT](./LICENSE).
+Licensed under the [MIT License](./LICENSE).

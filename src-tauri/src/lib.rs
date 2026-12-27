@@ -2,6 +2,7 @@ mod apps;
 mod catalog;
 mod desktop;
 mod launcher;
+mod settings;
 mod system;
 
 use apps::{add_app_to_path, delete_app_from_path, load_or_init_apps, resolve_apps_path, AppEntry, NewAppInput};
@@ -15,6 +16,7 @@ use desktop::{
     DesktopImportInput,
 };
 use launcher::launch_app_entry;
+use settings::{load_or_init_settings, save_settings_to_path, AppSettings};
 use std::sync::Arc;
 use system::{probe_system_status, AppState, InstallerCapabilities, SystemStatus};
 use tauri::{Manager, State, Window};
@@ -66,12 +68,41 @@ async fn check_system_status(state: State<'_, Arc<AppState>>) -> Result<SystemSt
     let state = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || {
         let config_path = state.config_path_string();
+        let casaos_port = {
+            let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+            load_or_init_settings(&state.settings_path).casaos_port
+        };
         state
             .status_cache
-            .get_or_refresh_with(|| probe_system_status(config_path))
+            .get_or_refresh_with(|| probe_system_status(config_path, casaos_port))
     })
     .await
     .map_err(|e| format!("Errore verifica stato sistema: {e}"))
+}
+
+#[tauri::command]
+async fn get_settings(state: State<'_, Arc<AppState>>) -> Result<AppSettings, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+        load_or_init_settings(&state.settings_path)
+    })
+    .await
+    .map_err(|e| format!("Errore caricamento impostazioni: {e}"))
+}
+
+#[tauri::command]
+async fn save_settings(
+    state: State<'_, Arc<AppState>>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+        save_settings_to_path(&state.settings_path, settings)
+    })
+    .await
+    .map_err(|e| format!("Errore salvataggio impostazioni: {e}"))?
 }
 
 #[tauri::command]
@@ -179,11 +210,19 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let apps_path = resolve_apps_path(app.handle())?;
-            app.manage(Arc::new(AppState::new(apps_path)));
+            let state = Arc::new(AppState::new(apps_path));
+            let initial_settings = {
+                let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+                load_or_init_settings(&state.settings_path)
+            };
+            app.manage(state);
 
             if let Some(win) = app.get_webview_window("main") {
-                if !win.is_fullscreen().unwrap_or(false) {
+                if initial_settings.start_fullscreen && !win.is_fullscreen().unwrap_or(false) {
                     let _ = win.set_fullscreen(true);
+                } else if !initial_settings.start_fullscreen && win.is_fullscreen().unwrap_or(false)
+                {
+                    let _ = win.set_fullscreen(false);
                 }
                 let _ = win.set_focus();
             }
@@ -203,7 +242,9 @@ pub fn run() {
             install_catalog_app,
             install_system_app,
             discover_desktop_apps,
-            import_desktop_app
+            import_desktop_app,
+            get_settings,
+            save_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeTV");

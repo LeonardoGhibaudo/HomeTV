@@ -17,6 +17,10 @@
     --glass-bg-bot: rgba(255, 255, 255, 0.12);
     --glass-border: rgba(255, 255, 255, 0.24);
     --glass-specular: rgba(255, 255, 255, 0.46);
+    --glass-blur-pill: 24px;
+    --glass-blur-card: 20px;
+    --glass-blur-modal: 30px;
+    --glass-sat: 185%;
     --tv-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
     font-family: var(--font-sans);
@@ -60,13 +64,27 @@
   }
 }
 
-/* Performance containment helpers for low-RAM / older HTPC GPUs */
-.contain-card {
-  contain: layout style;
+/* Adaptive Liquid Glass Quality modes for older GPUs */
+[data-glass="balanced"] {
+  --glass-blur-pill: 12px;
+  --glass-blur-card: 10px;
+  --glass-blur-modal: 16px;
+  --glass-sat: 140%;
 }
 
-.contain-surface {
-  contain: layout style paint;
+[data-glass="performance"] {
+  --glass-blur-pill: 0px;
+  --glass-blur-card: 0px;
+  --glass-blur-modal: 0px;
+  --glass-sat: 100%;
+  --glass-bg-top: rgba(24, 30, 46, 0.88);
+  --glass-bg-mid: rgba(16, 20, 32, 0.86);
+  --glass-bg-bot: rgba(18, 22, 36, 0.9);
+}
+
+/* Performance containment helpers */
+.contain-card {
+  contain: layout style;
 }
 
 /* True Apple Liquid Glass — capsules, buttons, pills */
@@ -77,23 +95,23 @@
     var(--glass-bg-mid) 52%,
     var(--glass-bg-bot) 100%
   );
-  backdrop-filter: blur(24px) saturate(185%);
-  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  backdrop-filter: blur(var(--glass-blur-pill)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-pill)) saturate(var(--glass-sat));
   border: 1px solid var(--glass-border);
   box-shadow:
     inset 0 1px 1.5px var(--glass-specular),
     inset 0 -1px 1px rgba(255, 255, 255, 0.1),
-    0 12px 32px -6px rgba(0, 0, 0, 0.45);
+    0 12px 30px -8px rgba(0, 0, 0, 0.48);
 }
 
 .liquid-glass-modal {
   background: linear-gradient(
     145deg,
-    rgba(22, 27, 42, 0.82) 0%,
-    rgba(10, 13, 22, 0.92) 100%
+    rgba(20, 25, 40, 0.86) 0%,
+    rgba(10, 13, 22, 0.94) 100%
   );
-  backdrop-filter: blur(32px) saturate(185%);
-  -webkit-backdrop-filter: blur(32px) saturate(185%);
+  backdrop-filter: blur(var(--glass-blur-modal)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-modal)) saturate(var(--glass-sat));
   border: 1px solid rgba(255, 255, 255, 0.24);
   box-shadow:
     inset 0 1px 2px rgba(255, 255, 255, 0.4),
@@ -101,44 +119,49 @@
     0 32px 80px -12px rgba(0, 0, 0, 0.85);
 }
 
-/* tvOS 16:9 Liquid Glass App Card — strictly GPU-composited (transform + opacity only) */
-.tv-card {
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+/* tvOS 16:9 Liquid Glass App Card — wrapper lifts, outer glow never clipped */
+.tv-card-shell {
+  position: relative;
+  border-radius: 20px;
   transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
   transition:
     transform 240ms var(--tv-ease),
     opacity 220ms ease;
   will-change: transform, opacity;
+}
+
+.tv-card-shell-focused {
+  transform: scale3d(1.065, 1.065, 1) translate3d(0, -5px, 0);
+}
+
+.tv-card-surface {
+  backdrop-filter: blur(var(--glass-blur-card)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-card)) saturate(var(--glass-sat));
+  border: 1px solid rgba(255, 255, 255, 0.2);
   box-shadow:
     inset 0 1px 1.5px rgba(255, 255, 255, 0.34),
     inset 0 -1px 1px rgba(255, 255, 255, 0.08),
-    0 12px 28px -10px rgba(0, 0, 0, 0.65);
+    0 12px 26px -10px rgba(0, 0, 0, 0.65);
 }
 
-.tv-card-focused {
-  transform: scale3d(1.075, 1.075, 1) translate3d(0, -6px, 0);
-}
-
-/* Static focus ring overlay — animated solely via opacity */
+/* Unclipped outer focus ring + ambient bloom — strictly animated via opacity */
 .tv-card-focus-ring {
   pointer-events: none;
   position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  inset: -1px;
+  border-radius: 21px;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
   box-shadow:
-    inset 0 1.5px 2px rgba(255, 255, 255, 0.62),
-    inset 0 -1px 2px rgba(255, 255, 255, 0.16),
-    0 24px 52px -12px rgba(0, 0, 0, 0.8),
-    0 0 38px -6px var(--card-glow, rgba(255, 255, 255, 0.42));
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.65),
+    0 22px 46px -10px rgba(0, 0, 0, 0.78),
+    0 0 34px -4px var(--card-glow, rgba(255, 255, 255, 0.42));
   opacity: 0;
   transition: opacity 220ms var(--tv-ease);
   will-change: opacity;
+  z-index: 20;
 }
 
-.tv-card-focused .tv-card-focus-ring {
+.tv-card-shell-focused .tv-card-focus-ring {
   opacity: 1;
 }
 
@@ -182,14 +205,14 @@
   font-variant-numeric: tabular-nums;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.97) 0%,
-    rgba(235, 244, 255, 0.84) 58%,
-    rgba(210, 226, 255, 0.46) 100%
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(235, 244, 255, 0.85) 58%,
+    rgba(210, 226, 255, 0.48) 100%
   );
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 8px 28px rgba(4, 9, 24, 0.42));
+  filter: drop-shadow(0 8px 28px rgba(4, 9, 24, 0.45));
 }
 
 /* Hide scrollbars cleanly */
@@ -198,7 +221,7 @@
   height: 0;
 }
 
-/* GPU-composited entrance & splash keyframes (strictly transform + opacity) */
+/* GPU-composited entrance keyframes */
 @keyframes shelfFadeIn {
   from {
     opacity: 0;
@@ -242,70 +265,188 @@
   animation: modalPanelIn 240ms var(--tv-ease) both;
 }
 
-@keyframes splashRingIn {
-  from {
+/* =====================================================================
+   Apple tvOS × Google Gemini Intelligence Startup Animation
+   Strictly GPU-composited (transform + opacity only)
+   ===================================================================== */
+
+@keyframes geminiOrbit {
+  0% {
     opacity: 0;
-    transform: scale3d(0.84, 0.84, 1);
+    transform: scale3d(0.72, 0.72, 1) rotate(0deg);
   }
-  to {
-    opacity: 1;
+  22% {
+    opacity: 0.92;
+  }
+  78% {
+    opacity: 0.78;
+  }
+  100% {
+    opacity: 0.5;
+    transform: scale3d(1.16, 1.16, 1) rotate(135deg);
+  }
+}
+
+@keyframes geminiEdgePulse {
+  0% {
+    opacity: 0;
+    transform: scale3d(1.04, 1.04, 1);
+  }
+  28% {
+    opacity: 0.85;
     transform: scale3d(1, 1, 1);
+  }
+  72% {
+    opacity: 0.55;
+    transform: scale3d(1, 1, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale3d(0.99, 0.99, 1);
+  }
+}
+
+@keyframes splashRingIn {
+  0% {
+    opacity: 0;
+    transform: scale3d(0.76, 0.76, 1) translate3d(0, 14px, 0);
+  }
+  65% {
+    opacity: 1;
+    transform: scale3d(1.025, 1.025, 1) translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes geminiSparkSpin {
+  0% {
+    opacity: 0;
+    transform: scale3d(0.2, 0.2, 1) rotate(-90deg);
+  }
+  35% {
+    opacity: 1;
+    transform: scale3d(1.12, 1.12, 1) rotate(0deg);
+  }
+  70% {
+    opacity: 0.95;
+    transform: scale3d(0.96, 0.96, 1) rotate(18deg);
+  }
+  100% {
+    opacity: 0.85;
+    transform: scale3d(1, 1, 1) rotate(36deg);
   }
 }
 
 @keyframes splashWordIn {
-  from {
+  0% {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) scale3d(0.98, 0.98, 1);
+    transform: translate3d(0, 18px, 0) scale3d(0.96, 0.96, 1);
   }
-  to {
+  100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes splashSubIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes splashSweep {
   0% {
     opacity: 0;
-    transform: translate3d(-120%, 0, 0) rotate(18deg);
+    transform: translate3d(-150%, 0, 0) rotate(18deg);
   }
-  35% {
-    opacity: 0.65;
+  30% {
+    opacity: 0.72;
   }
   100% {
     opacity: 0;
-    transform: translate3d(140%, 0, 0) rotate(18deg);
+    transform: translate3d(180%, 0, 0) rotate(18deg);
   }
 }
 
+@keyframes splashBarFill {
+  0% {
+    opacity: 0.2;
+    transform: scaleX(0.05);
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.95;
+    transform: scaleX(1);
+  }
+}
+
+.animate-gemini-orbit {
+  animation: geminiOrbit 2700ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+  will-change: transform, opacity;
+}
+
+.animate-gemini-edge {
+  animation: geminiEdgePulse 2400ms var(--tv-ease) 100ms both;
+  will-change: transform, opacity;
+}
+
 .animate-splash-ring {
-  animation: splashRingIn 520ms var(--tv-ease) both;
+  animation: splashRingIn 860ms var(--tv-ease) 180ms both;
+  will-change: transform, opacity;
+}
+
+.animate-gemini-spark {
+  animation: geminiSparkSpin 1500ms var(--tv-ease) 460ms both;
+  will-change: transform, opacity;
 }
 
 .animate-splash-word {
-  animation: splashWordIn 480ms var(--tv-ease) 120ms both;
+  animation: splashWordIn 780ms var(--tv-ease) 560ms both;
+  will-change: transform, opacity;
+}
+
+.animate-splash-sub {
+  animation: splashSubIn 680ms var(--tv-ease) 980ms both;
+  will-change: transform, opacity;
 }
 
 .animate-splash-sweep {
-  animation: splashSweep 900ms var(--tv-ease) 140ms both;
+  animation: splashSweep 1150ms var(--tv-ease) 620ms both;
+  will-change: transform, opacity;
+}
+
+.animate-splash-bar {
+  transform-origin: left center;
+  animation: splashBarFill 2150ms cubic-bezier(0.32, 0.08, 0.24, 1) 260ms both;
+  will-change: transform, opacity;
 }
 
 .splash-overlay {
   opacity: 1;
   transform: scale3d(1, 1, 1);
   transition:
-    opacity 300ms var(--tv-ease),
-    transform 300ms var(--tv-ease);
+    opacity 540ms var(--tv-ease),
+    transform 540ms var(--tv-ease);
   will-change: opacity, transform;
 }
 
 .splash-overlay-exiting {
   opacity: 0;
-  transform: scale3d(1.03, 1.03, 1);
+  transform: scale3d(1.045, 1.045, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tv-card,
+  .tv-card-shell,
   .tv-card-focus-ring,
   .tv-pill-btn,
   .splash-overlay {
@@ -315,9 +456,14 @@
   .animate-shelf-in,
   .animate-modal-backdrop,
   .animate-modal-panel,
+  .animate-gemini-orbit,
+  .animate-gemini-edge,
   .animate-splash-ring,
+  .animate-gemini-spark,
   .animate-splash-word,
-  .animate-splash-sweep {
+  .animate-splash-sub,
+  .animate-splash-sweep,
+  .animate-splash-bar {
     animation-duration: 1ms !important;
     animation-delay: 0ms !important;
   }

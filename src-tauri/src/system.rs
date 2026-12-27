@@ -1,4 +1,5 @@
 use crate::launcher::{find_kiosk_browser, BrowserBinary};
+use crate::settings::resolve_settings_path;
 use serde::Serialize;
 use std::env;
 use std::net::{SocketAddr, TcpStream};
@@ -62,6 +63,8 @@ impl SystemStatusCache {
 pub struct AppState {
     pub apps_path: PathBuf,
     pub apps_lock: Mutex<()>,
+    pub settings_path: PathBuf,
+    pub settings_lock: Mutex<()>,
     pub status_cache: SystemStatusCache,
     pub capabilities_cache: OnceLock<InstallerCapabilities>,
     pub browser_cache: OnceLock<Option<BrowserBinary>>,
@@ -69,9 +72,12 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(apps_path: PathBuf) -> Self {
+        let settings_path = resolve_settings_path(&apps_path);
         Self {
             apps_path,
             apps_lock: Mutex::new(()),
+            settings_path,
+            settings_lock: Mutex::new(()),
             status_cache: SystemStatusCache::new(STATUS_CACHE_TTL),
             capabilities_cache: OnceLock::new(),
             browser_cache: OnceLock::new(),
@@ -196,9 +202,10 @@ fn tcp_reachable(addr: &str, timeout_ms: u64) -> bool {
         .unwrap_or(false)
 }
 
-pub fn probe_system_status(config_path: String) -> SystemStatus {
+pub fn probe_system_status(config_path: String, casaos_port: u16) -> SystemStatus {
+    let casaos_addr = format!("127.0.0.1:{casaos_port}");
     let (casaos_online, network_online) = std::thread::scope(|s| {
-        let casaos_handle = s.spawn(|| tcp_reachable("127.0.0.1:80", TCP_PROBE_TIMEOUT_MS));
+        let casaos_handle = s.spawn(|| tcp_reachable(&casaos_addr, TCP_PROBE_TIMEOUT_MS));
         let dns1_handle = s.spawn(|| tcp_reachable("1.1.1.1:53", TCP_PROBE_TIMEOUT_MS));
         let dns2_handle = s.spawn(|| tcp_reachable("8.8.8.8:53", TCP_PROBE_TIMEOUT_MS));
 

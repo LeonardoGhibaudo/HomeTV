@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { AddAppModal } from "./components/AddAppModal";
 import { AddAppCard, AppCard } from "./components/AppCard";
 import { DepthBackdrop } from "./components/DepthBackdrop";
+import { SettingsModal } from "./components/SettingsModal";
 import { StartupSplash } from "./components/StartupSplash";
 import { StatusBar } from "./components/StatusBar";
 import { TopShelf } from "./components/TopShelf";
@@ -11,27 +12,60 @@ import {
   checkSystemStatus,
   deleteApp,
   getApps,
+  getSettings,
   launchApp,
+  saveSettings,
   toggleFullscreen,
 } from "./lib/tauri";
-import { AddModalTab, AppEntry, NewAppInput, SystemStatus } from "./types";
+import {
+  AddModalTab,
+  AppEntry,
+  AppSettings,
+  DEFAULT_SETTINGS,
+  GridColumnsMode,
+  NewAppInput,
+  SystemStatus,
+} from "./types";
 
-function computeColumns(width: number): number {
+function computeAutoColumns(width: number): number {
   if (width >= 1280) return 4;
   if (width >= 768) return 3;
   return 2;
+}
+
+function resolveColumns(mode: GridColumnsMode, width: number): number {
+  if (mode === "3") return 3;
+  if (mode === "4") return 4;
+  if (mode === "5") return 5;
+  return computeAutoColumns(width);
+}
+
+function gridClassForMode(mode: GridColumnsMode): string {
+  switch (mode) {
+    case "3":
+      return "grid-cols-2 md:grid-cols-3";
+    case "4":
+      return "grid-cols-2 md:grid-cols-3 lg:grid-cols-4";
+    case "5":
+      return "grid-cols-2 md:grid-cols-3 lg:grid-cols-5";
+    default:
+      return "grid-cols-2 md:grid-cols-3 xl:grid-cols-4";
+  }
 }
 
 type SplashPhase = "booting" | "exiting" | "done";
 
 export const App: React.FC = () => {
   const [apps, setApps] = useState<AppEntry[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [focusedIndex, setFocusedIndex] = useState(0);
-  const [columns, setColumns] = useState<number>(() =>
-    typeof window !== "undefined" ? computeColumns(window.innerWidth) : 4
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1280
   );
   const [splashPhase, setSplashPhase] = useState<SplashPhase>("booting");
+  const [splashKey, setSplashKey] = useState(0);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [modalInitialTab, setModalInitialTab] = useState<AddModalTab>("store");
   const [status, setStatus] = useState<SystemStatus>({
     network_online: true,
@@ -54,16 +88,39 @@ export const App: React.FC = () => {
   }, [toast]);
 
   useEffect(() => {
-    const onResize = () => setColumns(computeColumns(window.innerWidth));
+    const onResize = () => setViewportWidth(window.innerWidth);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  // Load apps and settings on mount
   useEffect(() => {
     getApps()
       .then((list) => setApps(list))
       .catch((err) => showToast(`Errore caricamento apps.json: ${err}`, true));
+
+    getSettings()
+      .then((loaded) => {
+        setSettings(loaded);
+        if (!loaded.startup_animation) {
+          setSplashPhase("done");
+        }
+      })
+      .catch(() => {});
   }, [showToast]);
+
+  // Keyboard shortcut 'S' to open Settings when no modal is open
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isAddModalOpen || isSettingsOpen || splashPhase === "booting") return;
+      if (e.key === "s" || e.key === "S") {
+        e.preventDefault();
+        setIsSettingsOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isAddModalOpen, isSettingsOpen, splashPhase]);
 
   useEffect(() => {
     let active = true;
@@ -80,9 +137,25 @@ export const App: React.FC = () => {
       active = false;
       window.clearInterval(timer);
     };
+  }, [settings.casaos_port]);
+
+  const handleSettingsChange = useCallback(
+    (next: AppSettings) => {
+      setSettings(next);
+      saveSettings(next).catch((err) =>
+        showToast(`Errore salvataggio impostazioni: ${err}`, true)
+      );
+    },
+    [showToast]
+  );
+
+  const handleReplayStartup = useCallback(() => {
+    setSplashKey((k) => k + 1);
+    setSplashPhase("booting");
   }, []);
 
   const openModalOnTab = useCallback((tab: AddModalTab) => {
+    setIsSettingsOpen(false);
     setModalInitialTab(tab);
     setIsAddModalOpen(true);
   }, []);
@@ -99,6 +172,12 @@ export const App: React.FC = () => {
     openModalOnTab("store");
   }, [openModalOnTab]);
 
+  const handleOpenSettings = useCallback(() => {
+    setIsAddModalOpen(false);
+    setIsSettingsOpen(true);
+  }, []);
+
+  const columns = resolveColumns(settings.grid_columns, viewportWidth);
   const totalItems = apps.length + 1;
   const isAddTileFocused = focusedIndex === apps.length;
   const selectedApp = !isAddTileFocused ? apps[focusedIndex] ?? null : null;
@@ -161,12 +240,14 @@ export const App: React.FC = () => {
   }, [isAddTileFocused, selectedApp, handleLaunch, handleOpenDefaultAdd]);
 
   const handleEscape = useCallback(() => {
-    if (isAddModalOpen) {
+    if (isSettingsOpen) {
+      setIsSettingsOpen(false);
+    } else if (isAddModalOpen) {
       setIsAddModalOpen(false);
     } else if (focusedIndex !== 0) {
       setFocusedIndex(0);
     }
-  }, [isAddModalOpen, focusedIndex]);
+  }, [isSettingsOpen, isAddModalOpen, focusedIndex]);
 
   const handleDeleteFocused = useCallback(() => {
     if (selectedApp) {
@@ -191,7 +272,7 @@ export const App: React.FC = () => {
     columns,
     focusedIndex,
     setFocusedIndex,
-    isModalOpen: isAddModalOpen,
+    isModalOpen: isAddModalOpen || isSettingsOpen,
     isSplashBlocking: splashPhase === "booting",
     onActivate: handleActivate,
     onEscape: handleEscape,
@@ -200,40 +281,60 @@ export const App: React.FC = () => {
     onToggleFullscreen: handleToggleFullscreen,
   });
 
-  const ambientAccent = selectedApp?.accent || "#38BDF8";
+  const accentOverride =
+    settings.accent_mode === "custom" ? settings.custom_accent : undefined;
+  const ambientAccent =
+    accentOverride || selectedApp?.accent || "#38BDF8";
 
   return (
-    <div className="relative h-screen w-screen flex flex-col overflow-hidden text-white">
-      {/* Tokyo Aerial Wallpaper + Clock Depth Effect Layer */}
-      <DepthBackdrop accentColor={ambientAccent} />
+    <div
+      data-glass={settings.glass_quality}
+      className="relative h-screen w-screen flex flex-col overflow-hidden text-white"
+    >
+      {/* Customizable Wallpaper + Clock Depth Effect Layer */}
+      <DepthBackdrop accentColor={ambientAccent} settings={settings} />
 
       {/* Top Liquid Glass Status Capsule */}
       <StatusBar
         status={status}
         gamepadConnected={gamepadConnected}
+        showCompactClock={
+          settings.show_clock && settings.clock_style === "compact"
+        }
+        clock24h={settings.clock_24h}
         onOpenStore={handleOpenStore}
         onOpenAdd={handleOpenManualAdd}
+        onOpenSettings={handleOpenSettings}
       />
 
-      {/* Top Shelf: Selected App Highlight (left-aligned, leaving Tokyo Tower + Clock open) */}
-      <TopShelf
-        selectedApp={selectedApp}
-        isAddTileFocused={isAddTileFocused}
-        onLaunchSelected={handleActivate}
-        onOpenAddModal={handleOpenDefaultAdd}
-      />
+      {/* Top Shelf: Selected App Highlight */}
+      {settings.show_top_shelf && (
+        <TopShelf
+          selectedApp={selectedApp}
+          isAddTileFocused={isAddTileFocused}
+          accentOverride={accentOverride}
+          onLaunchSelected={handleActivate}
+          onOpenAddModal={handleOpenDefaultAdd}
+        />
+      )}
 
-      {/* Bottom Grid of 16:9 Liquid Glass Cards */}
+      {/* Bottom Grid of 16:9 Liquid Glass Cards (generous top/side padding so focus glow never clips) */}
       <main
         aria-label="Applicazioni"
-        className="relative z-20 flex-1 overflow-y-auto tv-scroll px-10 lg:px-14 pt-5 pb-10"
+        className={`relative z-20 flex-1 overflow-y-auto tv-scroll px-10 lg:px-14 pb-12 ${
+          settings.show_top_shelf ? "pt-6" : "pt-14"
+        }`}
       >
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-6 lg:gap-7">
+        <div
+          className={`grid ${gridClassForMode(settings.grid_columns)} gap-6 lg:gap-7`}
+        >
           {apps.map((app, index) => (
             <AppCard
               key={app.id}
               app={app}
               isFocused={focusedIndex === index}
+              showLabel={settings.show_card_labels}
+              accentOverride={accentOverride}
               onFocus={() => setFocusedIndex(index)}
               onActivate={() => void handleLaunch(app)}
               onDelete={(entry) => void handleDelete(entry)}
@@ -242,6 +343,7 @@ export const App: React.FC = () => {
 
           <AddAppCard
             isFocused={isAddTileFocused}
+            showLabel={settings.show_card_labels}
             onFocus={() => setFocusedIndex(apps.length)}
             onActivate={handleOpenDefaultAdd}
           />
@@ -249,21 +351,24 @@ export const App: React.FC = () => {
       </main>
 
       {/* Subtle Bottom Hints */}
-      <footer className="relative z-20 flex items-center justify-between px-10 lg:px-14 py-3 text-[11px] text-white/55">
-        <div className="flex items-center gap-4">
-          <span>↑↓←→ / Stick: Naviga</span>
-          <span>Invio / A: Avvia</span>
-          <span>Esc / B: Indietro</span>
-          <span>A / Y: Store &amp; Aggiungi App</span>
-        </div>
-        <span>F11: Schermo intero</span>
-      </footer>
+      {settings.show_hints_bar && (
+        <footer className="relative z-20 flex items-center justify-between px-10 lg:px-14 py-2.5 text-[11px] text-white/55">
+          <div className="flex items-center gap-4 flex-wrap">
+            <span>↑↓←→ / Stick: Naviga</span>
+            <span>Invio / A: Avvia</span>
+            <span>Esc / B: Indietro</span>
+            <span>A / Y: Store</span>
+            <span>S: Impostazioni</span>
+          </div>
+          <span>F11: Schermo intero</span>
+        </footer>
+      )}
 
       {/* Liquid Glass Toast */}
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-14 left-1/2 -translate-x-1/2 z-40 liquid-glass-pill px-5 py-2.5 rounded-full text-sm font-medium animate-shelf-in ${
+          className={`fixed bottom-12 left-1/2 -translate-x-1/2 z-40 liquid-glass-pill px-5 py-2.5 rounded-full text-sm font-medium animate-shelf-in ${
             toast.isError ? "text-rose-200 border-rose-400/45" : "text-white"
           }`}
         >
@@ -281,9 +386,21 @@ export const App: React.FC = () => {
         onAppsSynced={handleAppsSynced}
       />
 
-      {/* Non-Blocking Liquid Glass Startup Splash */}
+      {/* Customizable Settings Modal */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        settings={settings}
+        configPath={status.config_path}
+        onClose={() => setIsSettingsOpen(false)}
+        onChange={handleSettingsChange}
+        onReplayStartup={handleReplayStartup}
+      />
+
+      {/* Apple tvOS × Gemini Intelligence Startup Splash */}
       {splashPhase !== "done" && (
         <StartupSplash
+          key={splashKey}
+          styleVariant={settings.startup_style}
           onBeginExit={handleSplashBeginExit}
           onComplete={handleSplashComplete}
         />

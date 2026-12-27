@@ -4,6 +4,7 @@ import { AppEntry } from "../types";
 interface TopShelfProps {
   selectedApp: AppEntry | null;
   isAddTileFocused: boolean;
+  accentOverride?: string;
   onLaunchSelected: () => void;
   onOpenAddModal: () => void;
 }
@@ -18,32 +19,38 @@ function getFallbackDescription(app: AppEntry): string {
 }
 
 export const TopShelf: React.FC<TopShelfProps> = React.memo(
-  ({ selectedApp, isAddTileFocused, onLaunchSelected, onOpenAddModal }) => {
+  ({
+    selectedApp,
+    isAddTileFocused,
+    accentOverride,
+    onLaunchSelected,
+    onOpenAddModal,
+  }) => {
     if (isAddTileFocused || !selectedApp) {
       return (
         <section
           aria-label="Top Shelf"
-          className="relative z-20 flex items-end px-10 lg:px-14 pt-10 pb-8 min-h-[245px] lg:min-h-[285px] contain-surface"
+          className="relative z-20 flex items-end px-10 lg:px-14 pt-6 pb-5 min-h-[205px] lg:min-h-[240px]"
         >
           <div key="add-tile-shelf" className="max-w-xl animate-shelf-in">
-            <div className="liquid-glass-pill inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-medium tracking-wider uppercase text-white/95 mb-3.5">
+            <div className="liquid-glass-pill inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-medium tracking-wider uppercase text-white/95 mb-3">
               <span>Catalogo &amp; Store</span>
             </div>
-            <h1 className="font-display text-4xl lg:text-[3.25rem] font-semibold tracking-[-0.03em] leading-[1.06] text-white drop-shadow-[0_6px_24px_rgba(0,0,0,0.55)]">
+            <h1 className="font-display text-4xl lg:text-[3.15rem] font-semibold tracking-[-0.03em] leading-[1.06] text-white drop-shadow-[0_6px_24px_rgba(0,0,0,0.55)]">
               Aggiungi App
             </h1>
-            <p className="mt-3 text-base lg:text-lg text-white/80 leading-relaxed drop-shadow-[0_2px_12px_rgba(0,0,0,0.6)]">
+            <p className="mt-2.5 text-sm lg:text-base text-white/80 leading-relaxed drop-shadow-[0_2px_12px_rgba(0,0,0,0.6)]">
               Installa app Linux dallo Store, importa app{" "}
-              <code className="text-white/95 bg-white/15 px-1.5 py-0.5 rounded-md text-sm">
+              <code className="text-white/95 bg-white/15 px-1.5 py-0.5 rounded-md text-xs">
                 .desktop
               </code>{" "}
               o aggiungi una Web App in{" "}
-              <code className="text-white/95 bg-white/15 px-1.5 py-0.5 rounded-md text-sm">
+              <code className="text-white/95 bg-white/15 px-1.5 py-0.5 rounded-md text-xs">
                 apps.json
               </code>
               .
             </p>
-            <div className="mt-5 flex items-center gap-3.5">
+            <div className="mt-4 flex items-center gap-3.5">
               <button
                 type="button"
                 onClick={onOpenAddModal}
@@ -60,15 +67,15 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
       );
     }
 
-    const accent = selectedApp.accent || "#38BDF8";
+    const accent = accentOverride || selectedApp.accent || "#38BDF8";
 
     return (
       <section
         aria-label="Top Shelf"
-        className="relative z-20 flex items-end px-10 lg:px-14 pt-10 pb-8 min-h-[245px] lg:min-h-[285px] contain-surface"
+        className="relative z-20 flex items-end px-10 lg:px-14 pt-6 pb-5 min-h-[205px] lg:min-h-[240px]"
       >
         <div key={selectedApp.id} className="max-w-xl animate-shelf-in">
-          <div className="flex flex-wrap items-center gap-2 mb-3.5">
+          <div className="flex flex-wrap items-center gap-2 mb-3">
             <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium tracking-wider uppercase text-white">
               <span
                 className="w-1.5 h-1.5 rounded-full"
@@ -97,15 +104,15 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
             </span>
           </div>
 
-          <h1 className="font-display text-4xl lg:text-[3.4rem] font-semibold tracking-[-0.03em] leading-[1.04] text-white drop-shadow-[0_6px_28px_rgba(0,0,0,0.6)]">
+          <h1 className="font-display text-4xl lg:text-[3.25rem] font-semibold tracking-[-0.03em] leading-[1.04] text-white drop-shadow-[0_6px_28px_rgba(0,0,0,0.6)]">
             {selectedApp.name}
           </h1>
 
-          <p className="mt-3 text-base lg:text-lg text-white/80 leading-relaxed drop-shadow-[0_2px_14px_rgba(0,0,0,0.65)]">
+          <p className="mt-2.5 text-sm lg:text-base text-white/80 leading-relaxed drop-shadow-[0_2px_14px_rgba(0,0,0,0.65)]">
             {getFallbackDescription(selectedApp)}
           </p>
 
-          <div className="mt-5 flex items-center gap-4">
+          <div className="mt-4 flex items-center gap-4">
             <button
               type="button"
               onClick={onLaunchSelected}
