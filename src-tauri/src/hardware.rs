@@ -22,7 +22,7 @@ pub struct AudioState {
     pub sinks: Vec<AudioSink>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PowerAction {
     RestartApp,
