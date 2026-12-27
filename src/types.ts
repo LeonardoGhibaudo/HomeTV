@@ -644,6 +644,10 @@ export interface DesktopIntegrationStatus {
   autostart_configured: boolean;
   has_wmctrl: boolean;
   has_xdotool: boolean;
+  has_curl?: boolean;
+  has_pactl?: boolean;
+  has_amixer?: boolean;
+  has_x11_display?: boolean;
   local_control_port: number;
   watchdog_script_path: string;
   summary: string;

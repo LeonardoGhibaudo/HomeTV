@@ -113,10 +113,53 @@ pub fn find_kiosk_browser() -> Option<BrowserBinary> {
     None
 }
 
-pub fn build_kiosk_browser_args(
+pub fn sanitize_profile_id(app_id: &str) -> String {
+    let mut out = String::with_capacity(app_id.len().min(48));
+    let mut prev_dash = false;
+    for ch in app_id.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if ch == '-' || ch.is_whitespace() || !ch.is_ascii_alphanumeric() {
+            if !out.is_empty() && !prev_dash {
+                out.push('-');
+                prev_dash = true;
+            }
+        }
+        if out.len() >= 48 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "app".to_string()
+    } else {
+        trimmed
+    }
+}
+
+pub fn kiosk_profile_dir(app_id: &str) -> PathBuf {
+    let base_cache = env::var_os("XDG_CACHE_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("HOME")
+                .filter(|s| !s.is_empty())
+                .map(|h| PathBuf::from(h).join(".cache"))
+        })
+        .unwrap_or_else(env::temp_dir);
+
+    base_cache
+        .join("hometv")
+        .join("profiles")
+        .join(sanitize_profile_id(app_id))
+}
+
+pub fn build_kiosk_browser_args_for_app(
     kind: BrowserKind,
     url: &str,
     user_agent: Option<&str>,
+    app_id: Option<&str>,
 ) -> Vec<String> {
     match kind {
         BrowserKind::Chromium => {
@@ -135,6 +178,12 @@ pub fn build_kiosk_browser_args(
                 "--no-pings".to_string(),
                 "--renderer-process-limit=2".to_string(),
             ];
+            if let Some(id) = app_id.map(str::trim).filter(|s| !s.is_empty()) {
+                let sanitized = sanitize_profile_id(id);
+                let profile_dir = kiosk_profile_dir(id);
+                args.push(format!("--class=hometv-{sanitized}"));
+                args.push(format!("--user-data-dir={}", profile_dir.to_string_lossy()));
+            }
             if let Some(ua) = user_agent.map(str::trim).filter(|s| !s.is_empty()) {
                 args.push(format!("--user-agent={ua}"));
             }
@@ -142,6 +191,15 @@ pub fn build_kiosk_browser_args(
         }
         BrowserKind::Firefox => vec!["--kiosk".to_string(), url.to_string()],
     }
+}
+
+#[allow(dead_code)]
+pub fn build_kiosk_browser_args(
+    kind: BrowserKind,
+    url: &str,
+    user_agent: Option<&str>,
+) -> Vec<String> {
+    build_kiosk_browser_args_for_app(kind, url, user_agent, None)
 }
 
 /// Minimal quote-aware argument tokenizer to avoid shell injection while supporting flags and quoted paths.
@@ -279,8 +337,12 @@ where
                     .to_string()
             })?;
 
-            let args =
-                build_kiosk_browser_args(browser.kind, &valid_url, entry.user_agent.as_deref());
+            let args = build_kiosk_browser_args_for_app(
+                browser.kind,
+                &valid_url,
+                entry.user_agent.as_deref(),
+                Some(&entry.id),
+            );
             let mut cmd = crate::system::system_command(&browser.path);
             cmd.args(&args);
 
@@ -374,6 +436,44 @@ mod tests {
         );
         assert_eq!(
             firefox_args,
+            vec!["--kiosk".to_string(), "http://localhost:8096".to_string()]
+        );
+    }
+
+    #[test]
+    fn build_kiosk_browser_args_for_app_isolates_chromium_class_and_profile() {
+        let args = build_kiosk_browser_args_for_app(
+            BrowserKind::Chromium,
+            "https://www.youtube.com/tv",
+            Some("SmartTV-UA"),
+            Some("YouTube TV!@#"),
+        );
+        assert!(args.contains(&"--class=hometv-youtube-tv".to_string()));
+        assert!(args.iter().any(|a| {
+            a.starts_with("--user-data-dir=")
+                && a.replace('\\', "/").ends_with("/hometv/profiles/youtube-tv")
+        }));
+        assert!(args.contains(&"--user-agent=SmartTV-UA".to_string()));
+
+        // None app_id preserves 3-arg compatibility without --class/--user-data-dir
+        let no_app = build_kiosk_browser_args_for_app(
+            BrowserKind::Chromium,
+            "https://www.youtube.com/tv",
+            None,
+            None,
+        );
+        assert!(!no_app.iter().any(|a| a.starts_with("--class=")));
+        assert!(!no_app.iter().any(|a| a.starts_with("--user-data-dir=")));
+
+        // Firefox stays --kiosk <url>
+        let ff = build_kiosk_browser_args_for_app(
+            BrowserKind::Firefox,
+            "http://localhost:8096",
+            None,
+            Some("jellyfin"),
+        );
+        assert_eq!(
+            ff,
             vec!["--kiosk".to_string(), "http://localhost:8096".to_string()]
         );
     }

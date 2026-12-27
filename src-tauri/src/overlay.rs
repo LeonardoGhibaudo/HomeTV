@@ -82,9 +82,141 @@ impl RunningAppRegistry {
         let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         #[cfg(target_os = "linux")]
         {
-            guard.retain(|e| std::path::Path::new(&format!("/proc/{}", e.pid)).exists());
+            guard.retain(|e| {
+                let stat_path = format!("/proc/{}/stat", e.pid);
+                match std::fs::read_to_string(&stat_path) {
+                    Ok(stat) => parse_proc_stat_is_alive(&stat),
+                    Err(_) => false,
+                }
+            });
         }
         guard.clone()
+    }
+}
+
+/// Parses `/proc/<pid>/stat` and returns `false` for zombie (`Z`), dead (`X`), or malformed entries.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn parse_proc_stat_is_alive(stat: &str) -> bool {
+    let Some(after_comm_idx) = stat.rfind(')') else {
+        return false;
+    };
+    let rest = stat[after_comm_idx + 1..].trim_start();
+    match rest.chars().next() {
+        Some('Z') | Some('X') | None => false,
+        Some(_) => true,
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn format_wmctrl_window_id(wid: &str) -> Option<String> {
+    let trimmed = wid.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        if !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(format!("0x{}", hex.to_ascii_lowercase()));
+        }
+        return None;
+    }
+    let num = trimmed.parse::<u64>().ok()?;
+    Some(format!("0x{num:08x}"))
+}
+
+/// Captures the currently focused external X11 window ID (ignoring HomeTV itself).
+pub fn capture_active_external_window(hometv_pid: u32) -> Option<String> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = hometv_pid;
+        None
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        find_in_path("xdotool")?;
+        let active_out = crate::system::system_command("xdotool")
+            .arg("getactivewindow")
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        if !active_out.status.success() {
+            return None;
+        }
+        let win_id = String::from_utf8_lossy(&active_out.stdout).trim().to_string();
+        if win_id.is_empty() {
+            return None;
+        }
+
+        if let Ok(pid_out) = crate::system::system_command("xdotool")
+            .args(["getwindowpid", &win_id])
+            .stdin(Stdio::null())
+            .output()
+        {
+            if pid_out.status.success() {
+                if let Ok(win_pid) = String::from_utf8_lossy(&pid_out.stdout).trim().parse::<u32>() {
+                    if win_pid == hometv_pid {
+                        return None;
+                    }
+                }
+            }
+        }
+
+        Some(win_id)
+    }
+}
+
+/// Restores X11 focus to a previously captured external window ID using `xdotool` or `wmctrl`.
+pub fn restore_external_window_focus(window_id: &str) -> bool {
+    let wid = window_id.trim();
+    if wid.is_empty()
+        || !wid
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == 'x' || c == 'X')
+    {
+        return false;
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if find_in_path("xdotool").is_some() {
+            let ok = crate::system::system_command("xdotool")
+                .args(["windowactivate", "--sync", wid])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if ok {
+                return true;
+            }
+        }
+
+        if find_in_path("wmctrl").is_some() {
+            if let Some(hex_wid) = format_wmctrl_window_id(wid) {
+                let ok = crate::system::system_command("wmctrl")
+                    .args(["-i", "-a", &hex_wid])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if ok {
+                    return true;
+                }
+            }
+        }
+
+        false
     }
 }
 
@@ -483,5 +615,30 @@ mod tests {
             Some("0x01400007")
         );
         assert_eq!(parse_wmctrl_window_for_pid(sample, 9999), None);
+    }
+
+    #[test]
+    fn parse_proc_stat_is_alive_prunes_zombies_and_dead_processes() {
+        assert!(parse_proc_stat_is_alive("1421 (chromium) S 1000 1421 1421 0 -1 4194304"));
+        assert!(parse_proc_stat_is_alive("1421 (Web Content (1)) R 1000 1421 1421"));
+        assert!(!parse_proc_stat_is_alive("1421 (chromium) Z 1000 1421 1421"));
+        assert!(!parse_proc_stat_is_alive("1421 (Web (Z) App) Z 1000 1421"));
+        assert!(!parse_proc_stat_is_alive("1421 (chromium) X 1000 1421"));
+        assert!(!parse_proc_stat_is_alive("malformed"));
+        assert!(!parse_proc_stat_is_alive("1421 (chromium)"));
+    }
+
+    #[test]
+    fn format_wmctrl_window_id_normalizes_decimal_and_hex() {
+        assert_eq!(
+            format_wmctrl_window_id("18874371").as_deref(),
+            Some("0x01200003")
+        );
+        assert_eq!(
+            format_wmctrl_window_id("0x01400007").as_deref(),
+            Some("0x01400007")
+        );
+        assert_eq!(format_wmctrl_window_id("bad;id"), None);
+        assert_eq!(format_wmctrl_window_id(""), None);
     }
 }

@@ -4,6 +4,7 @@ import { AnimationIntensity, AppSettings, WALLPAPER_PRESETS } from "../types";
 interface DepthBackdropProps {
   accentColor: string;
   settings: AppSettings;
+  effectiveCssWidth?: number;
   reducedEffects?: boolean;
   animationIntensity?: AnimationIntensity;
 }
@@ -27,11 +28,14 @@ function formatDate(date: Date): string {
 }
 
 export const DepthBackdrop: React.FC<DepthBackdropProps> = React.memo(
-  ({ accentColor, settings, reducedEffects, animationIntensity }) => {
+  ({
+    accentColor,
+    settings,
+    effectiveCssWidth,
+    reducedEffects,
+    animationIntensity,
+  }) => {
     const [now, setNow] = useState<Date>(() => new Date());
-    const [viewportWidth, setViewportWidth] = useState<number>(() =>
-      typeof window !== "undefined" ? window.innerWidth : 1280
-    );
     const [failedSrc, setFailedSrc] = useState<string | null>(null);
     const [fgFailed, setFgFailed] = useState(false);
 
@@ -73,12 +77,6 @@ export const DepthBackdrop: React.FC<DepthBackdropProps> = React.memo(
       return () => window.clearInterval(timer);
     }, []);
 
-    useEffect(() => {
-      const onResize = () => setViewportWidth(window.innerWidth);
-      window.addEventListener("resize", onResize);
-      return () => window.removeEventListener("resize", onResize);
-    }, []);
-
     const isTokyo = settings.wallpaper_preset === "tokyo";
     const isCustom =
       settings.wallpaper_preset === "custom" &&
@@ -98,11 +96,15 @@ export const DepthBackdrop: React.FC<DepthBackdropProps> = React.memo(
       setFgFailed(false);
     }, [primarySrc]);
 
+    const cssWidth =
+      effectiveCssWidth ??
+      (typeof window !== "undefined" ? window.innerWidth : 1280);
+
     const showHeroClock =
       settings.show_clock &&
       settings.clock_style === "depth" &&
       settings.show_top_shelf &&
-      viewportWidth >= 1024;
+      cssWidth >= 1024;
     const enableDepthCutout =
       isTokyo &&
       showHeroClock &&
@@ -135,9 +137,7 @@ export const DepthBackdrop: React.FC<DepthBackdropProps> = React.memo(
           <>
             <div
               className={`tv-ambient-bloom absolute inset-0 ${
-                disableCrossfade
-                  ? ""
-                  : "transition-opacity duration-500 will-change-[opacity]"
+                disableCrossfade ? "" : "transition-opacity duration-500"
               } ${accentLayers.active === "a" ? "opacity-100" : "opacity-0"}`}
               style={{
                 background: `radial-gradient(ellipse 62% 50% at 20% 26%, ${accentLayers.a}26 0%, transparent 72%)`,
@@ -145,9 +145,7 @@ export const DepthBackdrop: React.FC<DepthBackdropProps> = React.memo(
             />
             <div
               className={`tv-ambient-bloom absolute inset-0 ${
-                disableCrossfade
-                  ? ""
-                  : "transition-opacity duration-500 will-change-[opacity]"
+                disableCrossfade ? "" : "transition-opacity duration-500"
               } ${accentLayers.active === "b" ? "opacity-100" : "opacity-0"}`}
               style={{
                 background: `radial-gradient(ellipse 62% 50% at 20% 26%, ${accentLayers.b}26 0%, transparent 72%)`,
@@ -162,18 +160,18 @@ export const DepthBackdrop: React.FC<DepthBackdropProps> = React.memo(
             className={`flex absolute flex-col whitespace-nowrap ${
               isTokyo
                 ? "top-[10.5%] lg:top-[8.5%] left-[70.8%] -translate-x-1/2 items-center text-center"
-                : "top-16 lg:top-20 right-10 lg:right-14 items-end text-right"
+                : "top-[clamp(4.5rem,9vh,6.25rem)] right-10 lg:right-14 items-end text-right"
             }`}
           >
             <span
-              className={`text-[11px] sm:text-xs lg:text-sm font-medium uppercase tracking-[0.26em] text-white/80 mb-1 ${
-                effectiveReduced ? "" : "drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
+              className={`text-[clamp(0.6875rem,0.85vw,13px)] font-medium uppercase tracking-[0.26em] text-white/80 mb-1 ${
+                effectiveReduced ? "" : "drop-shadow-[0_2px_8px_rgba(0,0,0,0.4)]"
               }`}
             >
               {formatDate(now)}
             </span>
             <time
-              className="depth-clock-digits text-[clamp(3.2rem,7.6vw,7.2rem)] font-semibold tracking-[-0.045em] leading-[0.92]"
+              className="depth-clock-digits text-[clamp(2.8rem,6.5vw,108px)] font-semibold tracking-[-0.045em] leading-[0.92]"
               style={effectiveReduced ? { filter: "none" } : undefined}
               aria-label="Orologio"
             >

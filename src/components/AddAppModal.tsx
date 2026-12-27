@@ -383,12 +383,12 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
       <div
         ref={modalPanelRef}
         tabIndex={-1}
-        className="liquid-glass-modal animate-modal-in w-full max-w-4xl rounded-[28px] p-6 sm:p-7 text-white max-h-[90vh] flex flex-col outline-none"
+        className="liquid-glass-modal animate-modal-in w-full max-w-4xl rounded-[28px] p-5 sm:p-7 text-white max-h-[90vh] flex flex-col overflow-hidden outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
         <div className="flex items-start justify-between gap-4 mb-4 shrink-0">
-          <div>
+          <div className="min-w-0">
             <h2
               id="add-app-title"
               className="font-display text-2xl font-semibold tracking-tight text-white"
@@ -421,7 +421,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
         <div
           role="tablist"
           aria-label="Modalità aggiunta app"
-          className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-black/45 border border-white/12 mb-4 shrink-0"
+          className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 p-1.5 rounded-2xl bg-black/45 border border-white/12 mb-4 shrink-0"
         >
           {(
             [
@@ -443,7 +443,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                   setStatusMessage(null);
                   setActiveTab(tab.id);
                 }}
-                className={`tv-pill-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer ${
+                className={`tv-pill-btn flex-1 min-w-fit py-2 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap text-center ${
                   active
                     ? "tv-active-light shadow-sm"
                     : "text-white/75 hover:text-white bg-transparent"
@@ -474,7 +474,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
         )}
 
         {/* Tab Body with .tv-scrollport-pad */}
-        <div className="flex-1 overflow-y-auto tv-scroll tv-scrollport-pad px-2.5 -mx-2.5 py-1.5">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden tv-scroll tv-scrollport-pad px-2.5 -mx-2.5 py-1.5">
           <div
             key={activeTab}
             className="animate-tab-in space-y-5"
@@ -506,13 +506,13 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                     value={storeQuery}
                     onChange={(e) => setStoreQuery(e.target.value)}
                     placeholder="Filtra catalogo (es. Jellyfin, Plex, Kodi, Home Assistant...)"
-                    className="flex-1 rounded-xl bg-black/45 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-white/60"
+                    className="flex-1 min-w-0 rounded-xl bg-black/45 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-white/60"
                   />
                   <button
                     type="button"
                     data-nav-item
                     onClick={() => void loadStoreData()}
-                    className="tv-pill-btn px-4 py-2.5 rounded-xl bg-white/10 border border-white/15 text-xs font-medium text-white hover:bg-white/15 cursor-pointer shrink-0"
+                    className="tv-pill-btn px-4 py-2.5 rounded-xl bg-white/10 border border-white/15 text-xs font-medium text-white hover:bg-white/15 cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     Aggiorna
                   </button>
@@ -527,7 +527,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                         type="button"
                         data-nav-item
                         onClick={() => setStoreCategory(cat)}
-                        className={`tv-pill-btn px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer border ${
+                        className={`tv-pill-btn px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer border whitespace-nowrap ${
                           selected
                             ? "tv-active-light border-white"
                             : "bg-white/8 border-white/14 text-white/80 hover:text-white"
@@ -705,7 +705,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                     value={sysQuery}
                     onChange={(e) => setSysQuery(e.target.value)}
                     placeholder="Es. celluloid, kodi, moonlight, lutris..."
-                    className="flex-1 rounded-xl bg-black/45 border border-white/15 px-3.5 py-2 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-white/60"
+                    className="flex-1 min-w-0 rounded-xl bg-black/45 border border-white/15 px-3.5 py-2 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-white/60"
                   />
                   <select
                     aria-label="Backend ricerca pacchetti"
@@ -714,7 +714,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                     onChange={(e) =>
                       setSysBackend(e.target.value as SearchBackend)
                     }
-                    className="rounded-xl bg-[#0e1322] border border-white/15 px-3 py-2 text-xs text-white focus:outline-none focus:border-white/60"
+                    className="rounded-xl bg-[#0e1322] border border-white/15 px-3 py-2 text-xs text-white focus:outline-none focus:border-white/60 shrink-0"
                   >
                     <option value="auto" className="bg-[#0e1322] text-white">
                       Auto
@@ -731,7 +731,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                     data-nav-item
                     aria-disabled={sysSearching}
                     aria-busy={sysSearching}
-                    className={`tv-pill-btn tv-active-light px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0 ${
+                    className={`tv-pill-btn tv-active-light px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap ${
                       sysSearching ? "opacity-50" : ""
                     }`}
                   >
@@ -800,11 +800,11 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                   value={desktopFilter}
                   onChange={(e) => setDesktopFilter(e.target.value)}
                   placeholder="Filtra app installate (.desktop)..."
-                  className="flex-1 rounded-xl bg-black/45 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-white/60"
+                  className="flex-1 min-w-0 rounded-xl bg-black/45 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-white/60"
                 />
 
-                <div className="flex items-center gap-3">
-                  <label className="inline-flex items-center gap-2 text-xs text-white/75 cursor-pointer">
+                <div className="flex items-center flex-wrap gap-3 shrink-0">
+                  <label className="inline-flex items-center gap-2 text-xs text-white/75 cursor-pointer whitespace-nowrap">
                     <input
                       type="checkbox"
                       data-nav-item
@@ -819,7 +819,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                     type="button"
                     data-nav-item
                     onClick={() => void loadDesktopData()}
-                    className="tv-pill-btn px-3.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs font-medium text-white hover:bg-white/15 cursor-pointer"
+                    className="tv-pill-btn px-3.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs font-medium text-white hover:bg-white/15 cursor-pointer whitespace-nowrap"
                   >
                     Ricarica
                   </button>
@@ -1023,7 +1023,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                 <span className="text-xs font-medium text-white/75 block mb-2">
                   Icona
                 </span>
-                <div className="grid grid-cols-5 gap-2">
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                   {BUILTIN_ICONS.map((item) => {
                     const selected = !customIcon.trim() && icon === item.key;
                     return (
@@ -1083,12 +1083,12 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
                   data-nav-item
                   onClick={onClose}
-                  className="tv-pill-btn px-4 py-2 rounded-full text-sm font-medium text-white/80 hover:text-white bg-white/8 hover:bg-white/15 cursor-pointer"
+                  className="tv-pill-btn px-4 py-2 rounded-full text-sm font-medium text-white/80 hover:text-white bg-white/8 hover:bg-white/15 cursor-pointer whitespace-nowrap"
                 >
                   Annulla (Esc)
                 </button>
@@ -1097,7 +1097,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                   data-nav-item
                   aria-disabled={submittingManual}
                   aria-busy={submittingManual}
-                  className={`tv-pill-btn tv-active-light px-5 py-2 rounded-full text-sm font-semibold cursor-pointer ${
+                  className={`tv-pill-btn tv-active-light px-5 py-2 rounded-full text-sm font-semibold cursor-pointer whitespace-nowrap ${
                     submittingManual ? "opacity-50" : ""
                   }`}
                 >

@@ -94,19 +94,6 @@ function resolveColumns(mode: GridColumnsMode, width: number): number {
   return requestedCols;
 }
 
-function gridClassForMode(mode: GridColumnsMode): string {
-  switch (mode) {
-    case "3":
-      return "grid-cols-2 sm:grid-cols-3";
-    case "4":
-      return "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4";
-    case "5":
-      return "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5";
-    default:
-      return "grid-cols-2 sm:grid-cols-3 xl:grid-cols-4";
-  }
-}
-
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || !window.matchMedia) return false;
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -249,9 +236,21 @@ export const App: React.FC = () => {
   }, [toast]);
 
   useEffect(() => {
-    const onResize = () => setViewportWidth(window.innerWidth);
+    let rafId: number | null = null;
+    const onResize = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        setViewportWidth(window.innerWidth);
+      });
+    };
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
   }, []);
 
   // Keep focusZone valid if Top Shelf is toggled off
@@ -982,103 +981,6 @@ export const App: React.FC = () => {
     settings.ram_watchdog_threshold,
   ]);
 
-  // Listen for LAN Smartphone Web Remote commands
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let unlisten: (() => void) | null = null;
-    let active = true;
-    import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen<RemoteCommandPayload>("hometv://remote-command", (ev) => {
-          if (!active) return;
-          const { action, value } = ev.payload;
-          const fireKey = (key: string) =>
-            window.dispatchEvent(
-              new KeyboardEvent("keydown", { key, bubbles: true })
-            );
-          switch (action) {
-            case "nav_up":
-              fireKey("ArrowUp");
-              break;
-            case "nav_down":
-              fireKey("ArrowDown");
-              break;
-            case "nav_left":
-              fireKey("ArrowLeft");
-              break;
-            case "nav_right":
-              fireKey("ArrowRight");
-              break;
-            case "select":
-              playUiSound("select");
-              fireKey("Enter");
-              break;
-            case "back":
-              playUiSound("back");
-              fireKey("Escape");
-              break;
-            case "home":
-              playUiSound("back");
-              setIsSettingsOpen(false);
-              setIsAddModalOpen(false);
-              setIsCasaosOpen(false);
-              setIsControlCenterOpen(false);
-              setIsSwitcherOpen(false);
-              setIsScreenSaverOpen(false);
-              setFocusZone("grid");
-              setFocusedIndex(0);
-              break;
-            case "open_casaos":
-              handleOpenCasaos(false);
-              break;
-            case "open_screensaver":
-              setIsScreenSaverOpen(true);
-              break;
-            case "open_control_center":
-              setIsControlCenterOpen(true);
-              break;
-            case "open_search":
-              setIsSwitcherOpen(true);
-              break;
-            case "open_settings":
-              handleOpenSettings();
-              break;
-            case "type_text":
-              if (
-                value &&
-                document.activeElement instanceof HTMLInputElement
-              ) {
-                const input = document.activeElement;
-                const setter = Object.getOwnPropertyDescriptor(
-                  window.HTMLInputElement.prototype,
-                  "value"
-                )?.set;
-                setter?.call(input, value);
-                input.dispatchEvent(new Event("input", { bubbles: true }));
-              }
-              break;
-            case "launch_app":
-              if (value) {
-                const targetApp = apps.find((a) => a.id === value);
-                if (targetApp) {
-                  void handleLaunch(targetApp);
-                }
-              }
-              break;
-          }
-        })
-      )
-      .then((fn) => {
-        if (active) unlisten = fn;
-        else fn();
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, [apps, handleOpenCasaos, handleOpenSettings]);
-
   const handleLaunchJellyfinItem = useCallback(
     (item: JellyfinMediaItem) => {
       playUiSound("launch");
@@ -1166,7 +1068,11 @@ export const App: React.FC = () => {
     }
   }, [showToast]);
 
-  const columns = resolveColumns(settings.grid_columns, viewportWidth);
+  const effectiveCssWidth = useMemo(
+    () => Math.round(viewportWidth / ((settings.ui_zoom || 100) / 100)),
+    [viewportWidth, settings.ui_zoom]
+  );
+  const columns = resolveColumns(settings.grid_columns, effectiveCssWidth);
   const totalItems = visibleApps.length + 1;
   const isAddTileFocused = focusedIndex === visibleApps.length;
   const selectedApp = !isAddTileFocused
@@ -1551,6 +1457,121 @@ export const App: React.FC = () => {
     [showToast, refreshRunningApps]
   );
 
+  // Listen for LAN Smartphone Web Remote commands
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    let active = true;
+    import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<RemoteCommandPayload>("hometv://remote-command", (ev) => {
+          if (!active) return;
+          const { action, value } = ev.payload;
+          const fireKey = (key: string) =>
+            window.dispatchEvent(
+              new KeyboardEvent("keydown", { key, bubbles: true })
+            );
+          const syncVolumeHudFromHost = (sound: "focus" | "select") => {
+            void getAudioState()
+              .then((next) => {
+                showVolumeHud(next);
+                playUiSound(sound);
+              })
+              .catch(() => {});
+          };
+          switch (action) {
+            case "nav_up":
+              fireKey("ArrowUp");
+              break;
+            case "nav_down":
+              fireKey("ArrowDown");
+              break;
+            case "nav_left":
+              fireKey("ArrowLeft");
+              break;
+            case "nav_right":
+              fireKey("ArrowRight");
+              break;
+            case "select":
+              playUiSound("select");
+              fireKey("Enter");
+              break;
+            case "back":
+              playUiSound("back");
+              fireKey("Escape");
+              break;
+            case "play_pause":
+              fireKey(" ");
+              break;
+            case "volume_up":
+            case "volume_down":
+              syncVolumeHudFromHost("focus");
+              break;
+            case "volume_mute":
+              syncVolumeHudFromHost("select");
+              break;
+            case "home":
+              playUiSound("back");
+              setIsSettingsOpen(false);
+              setIsAddModalOpen(false);
+              setIsCasaosOpen(false);
+              setIsControlCenterOpen(false);
+              setIsSwitcherOpen(false);
+              setIsScreenSaverOpen(false);
+              setFocusZone("grid");
+              setFocusedIndex(0);
+              break;
+            case "open_casaos":
+              handleOpenCasaos(false);
+              break;
+            case "open_screensaver":
+              setIsScreenSaverOpen(true);
+              break;
+            case "open_control_center":
+              setIsControlCenterOpen(true);
+              break;
+            case "open_search":
+              setIsSwitcherOpen(true);
+              break;
+            case "open_settings":
+              handleOpenSettings();
+              break;
+            case "type_text":
+              if (
+                value &&
+                document.activeElement instanceof HTMLInputElement
+              ) {
+                const input = document.activeElement;
+                const setter = Object.getOwnPropertyDescriptor(
+                  window.HTMLInputElement.prototype,
+                  "value"
+                )?.set;
+                setter?.call(input, value);
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+              }
+              break;
+            case "launch_app":
+              if (value) {
+                const targetApp = apps.find((a) => a.id === value);
+                if (targetApp) {
+                  void handleLaunch(targetApp);
+                }
+              }
+              break;
+          }
+        })
+      )
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [apps, handleLaunch, handleOpenCasaos, handleOpenSettings, showVolumeHud]);
+
   // Listen for global actions (Openbox shortcuts, Linux gamepad Guide button, Alt+F4 close guard)
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -1656,6 +1677,43 @@ export const App: React.FC = () => {
     onGamepadActivity: resetIdle,
   });
 
+  const handleOpenCasaosDefault = useCallback(() => {
+    handleOpenCasaos(false);
+  }, [handleOpenCasaos]);
+
+  const handleFocusTopbarItem = useCallback((idx: number) => {
+    setFocusZone("topbar");
+    setTopbarIndex(idx);
+  }, []);
+
+  const handleFocusTopShelf = useCallback(() => {
+    setFocusZone("topshelf");
+  }, []);
+
+  const handleFocusGridIndex = useCallback((index: number) => {
+    setFocusZone("grid");
+    setFocusedIndex(index);
+  }, []);
+
+  const handleActivateGridApp = useCallback(
+    (entry: AppEntry) => {
+      void handleLaunch(entry);
+    },
+    [handleLaunch]
+  );
+
+  const handleDeleteGridApp = useCallback(
+    (entry: AppEntry) => {
+      void handleDelete(entry);
+    },
+    [handleDelete]
+  );
+
+  const handleOpenControlCenterFromHud = useCallback(() => {
+    setVolumeHudVisible(false);
+    handleOpenControlCenter();
+  }, [handleOpenControlCenter]);
+
   const accentOverride =
     settings.accent_mode === "custom" ? settings.custom_accent : undefined;
   const ambientAccent = accentOverride || selectedApp?.accent || "#38BDF8";
@@ -1665,6 +1723,29 @@ export const App: React.FC = () => {
     settings.launch_transition &&
     (launchState.phase === "expanding" ||
       launchState.phase === "active_external");
+
+  const hasModalOrDrawer =
+    isControlCenterOpen ||
+    isSwitcherOpen ||
+    isCasaosOpen ||
+    isAddModalOpen ||
+    isSettingsOpen ||
+    (isOnboardingOpen && splashPhase === "done") ||
+    isScreenSaverOpen;
+
+  const isOnlyControlCenterDrawer =
+    isControlCenterOpen &&
+    !isSwitcherOpen &&
+    !isCasaosOpen &&
+    !isAddModalOpen &&
+    !isSettingsOpen &&
+    !(isOnboardingOpen && splashPhase === "done") &&
+    !isScreenSaverOpen;
+
+  const showDockedRamWarning = Boolean(
+    ramWarning && !isCasaosOpen && !isScreenSaverOpen && splashPhase === "done"
+  );
+  const showDockedToast = Boolean(toast && !hasModalOrDrawer);
 
   return (
     <div
@@ -1682,13 +1763,16 @@ export const App: React.FC = () => {
       <DepthBackdrop
         accentColor={ambientAccent}
         settings={settings}
+        effectiveCssWidth={effectiveCssWidth}
         reducedEffects={settings.reduced_effects}
         animationIntensity={settings.animation_intensity}
       />
 
       {/* Main Launcher Shell (scales gently during LaunchTransition) */}
       <div
-        className="relative z-10 flex-1 flex flex-col min-h-0 will-change-[transform,opacity] transition-[transform,opacity] duration-300"
+        className={`relative z-10 flex-1 flex flex-col min-h-0 transition-[transform,opacity] duration-300 ${
+          launchState.phase !== "idle" ? "will-change-[transform,opacity]" : ""
+        }`}
         style={{
           transform: isLaunchingScaleDown
             ? "scale3d(0.95, 0.95, 1)"
@@ -1700,6 +1784,7 @@ export const App: React.FC = () => {
         <StatusBar
           status={status}
           gamepadConnected={gamepadConnected}
+          effectiveCssWidth={effectiveCssWidth}
           showCompactClock={
             settings.show_clock && settings.clock_style === "compact"
           }
@@ -1714,15 +1799,12 @@ export const App: React.FC = () => {
           activeZone={focusZone}
           topbarIndex={topbarIndex}
           onOpenSearch={handleOpenSearch}
-          onOpenCasaos={() => handleOpenCasaos(false)}
+          onOpenCasaos={handleOpenCasaosDefault}
           onOpenStore={handleOpenStore}
           onOpenAdd={handleOpenManualAdd}
           onOpenSettings={handleOpenSettings}
           onOpenControlCenter={handleOpenControlCenter}
-          onFocusTopbarItem={(idx) => {
-            setFocusZone("topbar");
-            setTopbarIndex(idx);
-          }}
+          onFocusTopbarItem={handleFocusTopbarItem}
         />
 
         {/* Top Shelf: Selected App Highlight */}
@@ -1736,11 +1818,11 @@ export const App: React.FC = () => {
             reducedEffects={settings.reduced_effects}
             casaosOnline={status.casaos_online}
             jellyfinShelf={jellyfinShelf}
-            onFocusZone={() => setFocusZone("topshelf")}
+            onFocusZone={handleFocusTopShelf}
             onLaunchSelected={handleActivateGrid}
             onLaunchJellyfinItem={handleLaunchJellyfinItem}
             onOpenAddModal={handleOpenDefaultAdd}
-            onOpenCasaos={() => handleOpenCasaos(false)}
+            onOpenCasaos={handleOpenCasaosDefault}
           />
         )}
 
@@ -1752,12 +1834,16 @@ export const App: React.FC = () => {
           }`}
         >
           <div
-            className={`grid ${gridClassForMode(settings.grid_columns)} tv-grid`}
+            className="grid tv-grid"
+            style={{
+              gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+            }}
           >
             {visibleApps.map((app, index) => (
               <AppCard
                 key={app.id}
                 app={app}
+                index={index}
                 isFocused={focusZone === "grid" && focusedIndex === index}
                 showLabel={settings.show_card_labels}
                 accentOverride={accentOverride}
@@ -1765,42 +1851,96 @@ export const App: React.FC = () => {
                 animationIntensity={settings.animation_intensity}
                 reducedEffects={settings.reduced_effects}
                 parallaxTilt={settings.card_parallax_tilt}
-                onFocus={() => {
-                  setFocusZone("grid");
-                  setFocusedIndex(index);
-                }}
-                onActivate={() => void handleLaunch(app)}
-                onDelete={(entry) => void handleDelete(entry)}
+                onFocusIndex={handleFocusGridIndex}
+                onActivateApp={handleActivateGridApp}
+                onDelete={handleDeleteGridApp}
               />
             ))}
 
             <AddAppCard
+              index={visibleApps.length}
               isFocused={focusZone === "grid" && isAddTileFocused}
               showLabel={settings.show_card_labels}
               animationsEnabled={settings.animations_enabled}
               animationIntensity={settings.animation_intensity}
               reducedEffects={settings.reduced_effects}
-              onFocus={() => {
-                setFocusZone("grid");
-                setFocusedIndex(visibleApps.length);
-              }}
+              onFocusIndex={handleFocusGridIndex}
               onActivate={handleOpenDefaultAdd}
             />
           </div>
         </main>
 
+        {/* Docked Non-Overlapping Alert & Toast Strip (shrinks <main> above it) */}
+        {(showDockedToast || showDockedRamWarning) && (
+          <div
+            className={`relative z-20 shrink-0 px-6 sm:px-8 lg:px-14 pt-1 pb-1 flex flex-wrap items-center gap-3 ${
+              showDockedToast && showDockedRamWarning
+                ? "justify-between"
+                : showDockedToast
+                  ? "justify-center"
+                  : "justify-end"
+            }`}
+          >
+            {showDockedToast && toast && (
+              <div
+                role="status"
+                className={`liquid-glass-pill py-1.5 px-4 rounded-full text-xs font-medium animate-shelf-in max-w-full truncate ${
+                  toast.isError
+                    ? "text-rose-200 border-rose-400/45"
+                    : "text-white"
+                }`}
+              >
+                {toast.message}
+              </div>
+            )}
+
+            {showDockedRamWarning && ramWarning && (
+              <div
+                role="alert"
+                className="liquid-glass-pill px-4 py-1.5 rounded-2xl border-amber-300/45 flex items-center gap-3 animate-shelf-in shrink-0"
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.9)] shrink-0" />
+                <div className="text-xs">
+                  <span className="font-semibold text-amber-100">
+                    RAM elevata ({ramWarning.percent}%)
+                  </span>
+                  <span className="text-white/70 ml-1.5 font-mono">
+                    {(ramWarning.usedMb / 1024).toFixed(1)}/
+                    {(ramWarning.totalMb / 1024).toFixed(1)} GB
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleOpenCasaos(true)}
+                  className="tv-pill-btn tv-active-light px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                >
+                  Gestisci RAM
+                </button>
+                <button
+                  type="button"
+                  aria-label="Chiudi avviso RAM"
+                  onClick={() => setRamWarning(null)}
+                  className="text-white/60 hover:text-white text-xs px-1 cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Subtle Bottom Hints */}
         {settings.show_hints_bar && (
-          <footer className="relative z-20 flex items-center justify-between gap-4 px-6 sm:px-8 lg:px-14 py-2.5 text-[11px] text-white/55">
-            <div className="flex items-center gap-x-4 gap-y-1 flex-wrap">
-              <span>↑↓←→ / Stick: Naviga</span>
-              <span>Invio / Pad A: Avvia</span>
-              <span>Home: Torna Home</span>
-              <span>C / F9: Controllo Globale</span>
-              <span>/ / F10: Switcher</span>
-              <span>Vol± / M: Audio</span>
-              <span>Ctrl±: Zoom ({settings.ui_zoom}%)</span>
-              <span>S: Impostazioni</span>
+          <footer className="relative z-20 flex items-center justify-between gap-3 px-6 sm:px-8 lg:px-14 py-2 text-[11px] text-white/55 whitespace-nowrap overflow-hidden bg-gradient-to-t from-[#05070e]/90 via-[#05070e]/60 to-transparent">
+            <div className="flex items-center gap-x-3 lg:gap-x-4 min-w-0 overflow-hidden">
+              <span className="shrink-0">↑↓←→ / Stick: Naviga</span>
+              <span className="shrink-0">Invio / Pad A: Avvia</span>
+              <span className="shrink-0">Home: Torna Home</span>
+              <span className="shrink-0">C / F9: Controllo Globale</span>
+              <span className="shrink-0">/ / F10: Switcher</span>
+              <span className="shrink-0">Vol± / M: Audio</span>
+              <span className="shrink-0">Ctrl±: Zoom ({settings.ui_zoom}%)</span>
+              <span className="shrink-0">S: Impostazioni</span>
             </div>
             <span className="shrink-0">F11: Schermo intero</span>
           </footer>
@@ -1964,40 +2104,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Low-RAM Watchdog Discreet Banner (~3 GB Home Server Protection) */}
-      {ramWarning && !isCasaosOpen && !isScreenSaverOpen && splashPhase === "done" && (
-        <div
-          role="alert"
-          className="fixed bottom-14 right-6 sm:right-10 z-40 liquid-glass-pill px-4 py-2.5 rounded-2xl border-amber-300/45 flex items-center gap-3 animate-shelf-in"
-        >
-          <span className="w-2 h-2 rounded-full bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.9)] shrink-0" />
-          <div className="text-xs">
-            <span className="font-semibold text-amber-100">
-              RAM elevata ({ramWarning.percent}%)
-            </span>
-            <span className="text-white/70 ml-1.5 font-mono">
-              {(ramWarning.usedMb / 1024).toFixed(1)}/
-              {(ramWarning.totalMb / 1024).toFixed(1)} GB
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => handleOpenCasaos(true)}
-            className="tv-pill-btn tv-active-light px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
-          >
-            Gestisci RAM
-          </button>
-          <button
-            type="button"
-            aria-label="Chiudi avviso RAM"
-            onClick={() => setRamWarning(null)}
-            className="text-white/60 hover:text-white text-xs px-1 cursor-pointer"
-          >
-            ×
-          </button>
-        </div>
-      )}
-
       {/* Global Volume & Zoom Floating Liquid Glass HUD */}
       <GlobalVolumeHud
         visible={
@@ -2008,10 +2114,7 @@ export const App: React.FC = () => {
         activeRunningApp={runningApps[0] ?? null}
         onChangeVolume={handleSetVolume}
         onToggleMute={handleToggleMute}
-        onOpenControlCenter={() => {
-          setVolumeHudVisible(false);
-          handleOpenControlCenter();
-        }}
+        onOpenControlCenter={handleOpenControlCenterFromHud}
         onReturnToApp={
           runningApps[0]
             ? () => handleFocusRunningApp(runningApps[0])
@@ -2020,11 +2123,15 @@ export const App: React.FC = () => {
         onKeepAlive={scheduleHideVolumeHud}
       />
 
-      {/* Liquid Glass Toast (z-[60] above modals, drawers, screensaver & splash) */}
-      {toast && (
+      {/* Liquid Glass Toast (z-[60] in outer backdrop margin when a modal/drawer/screensaver is open) */}
+      {toast && hasModalOrDrawer && (
         <div
           role="status"
-          className={`fixed bottom-12 left-1/2 -translate-x-1/2 z-[60] liquid-glass-pill px-5 py-2.5 rounded-full text-sm font-medium animate-shelf-in ${
+          className={`fixed z-[60] liquid-glass-pill rounded-full text-xs leading-tight font-medium animate-shelf-in truncate ${
+            isOnlyControlCenterDrawer
+              ? "bottom-[16px] left-6 sm:left-8 max-w-[calc(100vw-29.5rem)] py-1.5 px-4"
+              : "bottom-[8px] left-1/2 -translate-x-1/2 max-w-[92vw] py-1 px-4"
+          } ${
             toast.isError ? "text-rose-200 border-rose-400/45" : "text-white"
           }`}
         >

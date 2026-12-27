@@ -246,7 +246,11 @@ pub fn perform_power_action_blocking(action: PowerAction) -> Result<PowerActionR
                 .ok_or_else(|| {
                     note.unwrap_or_else(|| "Impossibile rilevare l'eseguibile di HomeTV.".to_string())
                 })?;
-            spawn_detached_restart(&target)?;
+            crate::resilience::mark_restart_in_progress()?;
+            if let Err(err) = spawn_detached_restart(&target) {
+                crate::resilience::clear_restart_sentinel();
+                return Err(err);
+            }
             Ok(PowerActionResult {
                 ok: true,
                 action: PowerAction::RestartApp,

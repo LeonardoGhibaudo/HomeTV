@@ -50,9 +50,147 @@ const STORAGE_KEY = "hometv_apps_fallback";
 const SETTINGS_STORAGE_KEY = "hometv_settings_fallback";
 const RECENT_APPS_STORAGE_KEY = "hometv_recent_apps";
 const CASAOS_MOCK_APPS_KEY = "hometv_casaos_mock_apps_v1";
+const PREVIEW_MOCKS_STORAGE_KEY = "hometv_preview_mocks";
 const MAX_RECENT_APPS = 8;
 const MAX_BACKUP_BYTES = 8 * 1024 * 1024;
 const MAX_CUSTOM_WALLPAPER_LEN = 6 * 1024 * 1024;
+
+export interface PreviewMockOverrides {
+  ramPercent?: number;
+  ramUsedMb?: number;
+  ramTotalMb?: number;
+  updateVersion?: string | null;
+  gamepadConnected?: boolean;
+  gamepadName?: string;
+  desktopIntegration?: Partial<DesktopIntegrationStatus>;
+  runningApps?: RunningAppEntry[];
+}
+
+export function getPreviewMockOverrides(): PreviewMockOverrides {
+  if (typeof window === "undefined" || isTauriRuntime()) {
+    return {};
+  }
+
+  const out: PreviewMockOverrides = {};
+  try {
+    const raw = localStorage.getItem(PREVIEW_MOCKS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as PreviewMockOverrides;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        if (typeof parsed.ramPercent === "number" && Number.isFinite(parsed.ramPercent)) {
+          out.ramPercent = parsed.ramPercent;
+        }
+        if (typeof parsed.ramUsedMb === "number" && Number.isFinite(parsed.ramUsedMb)) {
+          out.ramUsedMb = parsed.ramUsedMb;
+        }
+        if (typeof parsed.ramTotalMb === "number" && Number.isFinite(parsed.ramTotalMb)) {
+          out.ramTotalMb = parsed.ramTotalMb;
+        }
+        if (parsed.updateVersion === null || typeof parsed.updateVersion === "string") {
+          out.updateVersion = parsed.updateVersion;
+        }
+        if (typeof parsed.gamepadConnected === "boolean") {
+          out.gamepadConnected = parsed.gamepadConnected;
+        }
+        if (typeof parsed.gamepadName === "string") {
+          out.gamepadName = parsed.gamepadName;
+        }
+        if (
+          parsed.desktopIntegration &&
+          typeof parsed.desktopIntegration === "object" &&
+          !Array.isArray(parsed.desktopIntegration)
+        ) {
+          out.desktopIntegration = parsed.desktopIntegration;
+        }
+        if (Array.isArray(parsed.runningApps)) {
+          out.runningApps = parsed.runningApps;
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed localStorage preview overrides
+  }
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const mockAll = params.get("mockAll") || params.get("previewMocks");
+    if (mockAll === "1" || mockAll === "true") {
+      if (out.ramPercent === undefined) out.ramPercent = 91;
+      if (out.ramTotalMb === undefined) out.ramTotalMb = 3072;
+      if (out.updateVersion === undefined) out.updateVersion = "1.2.0";
+      if (out.gamepadConnected === undefined) out.gamepadConnected = true;
+    }
+
+    const mockRam = params.get("mockRam");
+    if (mockRam !== null) {
+      const parsedRam = Number(mockRam);
+      if (Number.isFinite(parsedRam) && parsedRam >= 0 && parsedRam <= 100) {
+        out.ramPercent = parsedRam;
+      }
+    } else if (params.get("mockRamWarning") === "1") {
+      out.ramPercent = 91;
+      if (out.ramTotalMb === undefined) out.ramTotalMb = 3072;
+    }
+
+    const mockUpdate = params.get("mockUpdate");
+    if (mockUpdate !== null) {
+      out.updateVersion =
+        mockUpdate === "none" || mockUpdate === "0" || mockUpdate === "false"
+          ? null
+          : mockUpdate;
+    }
+
+    const mockGamepad = params.get("mockGamepad");
+    if (mockGamepad !== null) {
+      if (mockGamepad === "0" || mockGamepad === "false") {
+        out.gamepadConnected = false;
+      } else {
+        out.gamepadConnected = true;
+        if (mockGamepad !== "1" && mockGamepad !== "true" && mockGamepad.trim()) {
+          out.gamepadName = mockGamepad.trim();
+        }
+      }
+    }
+
+    const mockRunning = params.get("mockRunningApps");
+    if (mockRunning === "none" || mockRunning === "empty") {
+      out.runningApps = [];
+    }
+
+    const mockDesktop = params.get("mockDesktopStatus");
+    if (mockDesktop === "missing") {
+      out.desktopIntegration = {
+        ...out.desktopIntegration,
+        openbox_shortcuts_installed: false,
+        watchdog_installed: false,
+        autostart_configured: false,
+        has_wmctrl: false,
+        has_xdotool: false,
+        has_curl: false,
+        has_pactl: false,
+        has_amixer: false,
+        has_x11_display: false,
+      };
+    } else if (mockDesktop === "installed") {
+      out.desktopIntegration = {
+        ...out.desktopIntegration,
+        openbox_shortcuts_installed: true,
+        watchdog_installed: true,
+        autostart_configured: true,
+        has_wmctrl: true,
+        has_xdotool: true,
+        has_curl: true,
+        has_pactl: true,
+        has_amixer: true,
+        has_x11_display: true,
+      };
+    }
+  } catch {
+    // Ignore URLSearchParams errors
+  }
+
+  return out;
+}
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -1298,12 +1436,27 @@ export async function getSystemInsights(): Promise<SystemInsights> {
   );
   const casaosOnline = online && mockMode === "online";
 
-  const ramTotalMb = Math.round(deviceMemoryGb * 1024);
-  const ramUsedMb = Math.min(
-    Math.max(512, ramTotalMb - 512),
-    1536 + apps.length * 160
-  );
-  const ramPercent = Number(((ramUsedMb / ramTotalMb) * 100).toFixed(1));
+  const mockOverrides = getPreviewMockOverrides();
+  const ramTotalMb =
+    typeof mockOverrides.ramTotalMb === "number"
+      ? mockOverrides.ramTotalMb
+      : Math.round(deviceMemoryGb * 1024);
+  const ramPercent =
+    typeof mockOverrides.ramPercent === "number"
+      ? Number(mockOverrides.ramPercent.toFixed(1))
+      : Number(
+          (
+            (Math.min(Math.max(512, ramTotalMb - 512), 1536 + apps.length * 160) /
+              ramTotalMb) *
+            100
+          ).toFixed(1)
+        );
+  const ramUsedMb =
+    typeof mockOverrides.ramUsedMb === "number"
+      ? mockOverrides.ramUsedMb
+      : typeof mockOverrides.ramPercent === "number"
+        ? Math.round((ramPercent / 100) * ramTotalMb)
+        : Math.min(Math.max(512, ramTotalMb - 512), 1536 + apps.length * 160);
   const cpuPercent = Number((6.4 + Math.min(28, apps.length * 1.8)).toFixed(1));
   const cpuTempC = Number((43.5 + Math.min(18, apps.length * 0.7)).toFixed(1));
   const load1m = Number((0.24 + apps.length * 0.06).toFixed(2));
@@ -2068,7 +2221,29 @@ export async function checkForUpdate(force = false): Promise<UpdateInfo> {
   if (isTauriRuntime()) {
     return invoke<UpdateInfo>("check_for_update", { force });
   }
-  const currentVersion = "1.1.1";
+  const currentVersion = "1.1.2";
+  const mockOverrides = getPreviewMockOverrides();
+  if (mockOverrides.updateVersion !== undefined) {
+    const mockedLatest = mockOverrides.updateVersion || currentVersion;
+    const updateAvailable =
+      Boolean(mockOverrides.updateVersion) && mockedLatest !== currentVersion;
+    return {
+      current_version: currentVersion,
+      latest_version: mockedLatest,
+      update_available: updateAvailable,
+      release_name: `HomeTV v${mockedLatest}`,
+      release_notes:
+        "Anteprima mock aggiornamento per verifica UI 1080p.",
+      release_url:
+        "https://github.com/LeonardoGhibaudo/HomeTV/releases/latest",
+      asset_name: `HomeTV_${mockedLatest}_amd64.AppImage`,
+      asset_size_bytes: 28 * 1024 * 1024,
+      can_self_update: false,
+      target_path: "/home/poro/launcher.AppImage",
+      self_update_note:
+        "Anteprima browser: l'auto-aggiornamento .AppImage è attivo sull'host Linux.",
+    };
+  }
   const res = await fetch(
     "https://api.github.com/repos/LeonardoGhibaudo/HomeTV/releases/latest",
     {
@@ -2313,6 +2488,10 @@ export async function getRunningApps(): Promise<RunningAppEntry[]> {
   if (isTauriRuntime()) {
     return invoke<RunningAppEntry[]>("get_running_apps");
   }
+  const mockOverrides = getPreviewMockOverrides();
+  if (Array.isArray(mockOverrides.runningApps)) {
+    return [...mockOverrides.runningApps];
+  }
   return [...previewRunningApps];
 }
 
@@ -2344,7 +2523,8 @@ export async function getDesktopIntegrationStatus(): Promise<DesktopIntegrationS
   if (isTauriRuntime()) {
     return invoke<DesktopIntegrationStatus>("get_desktop_integration_status");
   }
-  return {
+  const mockOverrides = getPreviewMockOverrides();
+  const base: DesktopIntegrationStatus = {
     is_linux: true,
     openbox_detected: true,
     openbox_shortcuts_installed: previewIntegrationInstalled,
@@ -2352,11 +2532,19 @@ export async function getDesktopIntegrationStatus(): Promise<DesktopIntegrationS
     autostart_configured: previewIntegrationInstalled,
     has_wmctrl: true,
     has_xdotool: true,
+    has_curl: true,
+    has_pactl: true,
+    has_amixer: true,
+    has_x11_display: true,
     local_control_port: 8766,
     watchdog_script_path: "/home/poro/.config/hometv/hometv-watchdog.sh",
     summary: previewIntegrationInstalled
       ? "Shortcut globali Openbox e Watchdog auto-restart attivi e pronti."
       : "Openbox rilevato: premi 'Installa Shortcut Globali & Watchdog' per abilitare scorciatoie sopra le app e auto-riavvio su crash/Alt+F4.",
+  };
+  return {
+    ...base,
+    ...(mockOverrides.desktopIntegration ?? {}),
   };
 }
 

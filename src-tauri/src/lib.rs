@@ -40,12 +40,13 @@ use hardware::{
 use jellyfin::{fetch_jellyfin_shelf_blocking, JellyfinShelfData};
 use launcher::launch_app_entry_tracked;
 use overlay::{
-    close_running_app_blocking, focus_running_app_blocking, spawn_linux_global_gamepad_watcher,
-    spawn_local_control_server, GlobalActionEvent, RunningAppEntry,
+    capture_active_external_window, close_running_app_blocking, focus_running_app_blocking,
+    restore_external_window_focus, spawn_linux_global_gamepad_watcher, spawn_local_control_server,
+    GlobalActionEvent, RunningAppEntry,
 };
-use remote::RemoteServerStatus;
+use remote::{is_launcher_only_action, RemoteServerStatus};
 use resilience::{
-    clear_clean_exit_sentinel, get_desktop_integration_status_blocking,
+    clear_clean_exit_sentinel, clear_restart_sentinel, get_desktop_integration_status_blocking,
     install_desktop_integration_blocking, write_clean_exit_sentinel, DesktopIntegrationResult,
     DesktopIntegrationStatus,
 };
@@ -114,15 +115,24 @@ fn launch_app(
     state: State<'_, Arc<AppState>>,
     entry: AppEntry,
 ) -> Result<String, String> {
+    // Lower always-on-top so the newly launched or refocused app sits cleanly in front
+    let _ = window.set_always_on_top(false);
+
+    if let Some(existing) = state
+        .running_apps
+        .list()
+        .into_iter()
+        .find(|r| r.app_id == entry.id)
+    {
+        return focus_running_app_blocking(existing.pid, Some(&entry.name));
+    }
+
     let app_id = entry.id.clone();
     let app_name = entry.name.clone();
     let app_icon = entry.icon.clone();
     let app_accent = entry.accent.clone();
     let registry = Arc::clone(&state.running_apps);
     let registry_on_exit = Arc::clone(&state.running_apps);
-
-    // Lower always-on-top so the newly launched kiosk/native app sits cleanly in front
-    let _ = window.set_always_on_top(false);
 
     let (pid, msg) = launch_app_entry_tracked(&entry, state.kiosk_browser(), move |pid, elapsed| {
         registry_on_exit.unregister(pid);
@@ -501,10 +511,9 @@ async fn install_update(
     .await
     .map_err(|e| format!("Errore installazione aggiornamento: {e}"))??;
 
-    // Exit cleanly shortly after returning so the detached restarter launches the new AppImage on DISPLAY=:0
+    // Exit cleanly shortly after returning so the detached restarter / watchdog launches the new AppImage on DISPLAY=:0
     if result.restarting {
         state.allow_exit.store(true, Ordering::SeqCst);
-        write_clean_exit_sentinel();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(350));
             app.exit(0);
@@ -554,7 +563,9 @@ async fn perform_power_action(
 
     if result.exiting_app {
         state.allow_exit.store(true, Ordering::SeqCst);
-        write_clean_exit_sentinel();
+        if !matches!(action, PowerAction::RestartApp) {
+            write_clean_exit_sentinel();
+        }
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(350));
             app.exit(0);
@@ -595,8 +606,35 @@ async fn close_running_app(
 }
 
 #[tauri::command]
-fn lower_overlay_window(window: Window) -> Result<(), String> {
+async fn lower_overlay_window(
+    window: Window,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
     let _ = window.set_always_on_top(false);
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let running = state.running_apps.list();
+        let last_ext = {
+            let mut guard = state
+                .last_external_window
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.take()
+        };
+        if !running.is_empty() {
+            let restored = last_ext
+                .as_deref()
+                .map(restore_external_window_focus)
+                .unwrap_or(false);
+            if !restored {
+                if let Some(latest) = running.first() {
+                    let _ = focus_running_app_blocking(latest.pid, Some(&latest.name));
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("Errore ripristino finestra attiva: {e}"))?;
     Ok(())
 }
 
@@ -679,6 +717,51 @@ async fn get_remote_status(state: State<'_, Arc<AppState>>) -> Result<RemoteServ
     .map_err(|e| format!("Errore stato telecomando LAN: {e}"))
 }
 
+fn sync_remote_for_handle(
+    handle: &AppHandle,
+    state: &Arc<AppState>,
+    s: &AppSettings,
+) -> RemoteServerStatus {
+    let apps_path = state.apps_path.clone();
+    let focus_handle = handle.clone();
+    let focus_state = Arc::clone(state);
+    let cmd_handle = handle.clone();
+    let cmd_state = Arc::clone(state);
+    state.remote_manager.sync(
+        s.remote_enabled,
+        s.remote_port,
+        s.remote_pin.clone(),
+        apps_path,
+        move || {
+            if focus_state.launcher_focused.load(Ordering::SeqCst) {
+                return true;
+            }
+            focus_handle
+                .get_webview_window("main")
+                .and_then(|w| w.is_focused().ok())
+                .unwrap_or(false)
+        },
+        move |cmd| {
+            if let Some(win) = cmd_handle.get_webview_window("main") {
+                if is_launcher_only_action(&cmd.action) {
+                    if let Some(ext_wid) = capture_active_external_window(std::process::id()) {
+                        let mut guard = cmd_state
+                            .last_external_window
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        *guard = Some(ext_wid);
+                    }
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    let _ = win.set_always_on_top(true);
+                    let _ = win.set_focus();
+                }
+                let _ = win.emit("hometv://remote-command", cmd);
+            }
+        },
+    )
+}
+
 #[tauri::command]
 async fn sync_remote_server(
     app: AppHandle,
@@ -690,27 +773,35 @@ async fn sync_remote_server(
             let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
             load_or_init_settings(&state.settings_path)
         };
-        let apps_path = state.apps_path.clone();
-        let app_handle = app.clone();
-        state
-            .remote_manager
-            .sync(s.remote_enabled, s.remote_port, s.remote_pin, apps_path, move |cmd| {
-                if let Some(win) = app_handle.get_webview_window("main") {
-                    let _ = win.emit("hometv://remote-command", cmd);
-                }
-            })
+        sync_remote_for_handle(&app, &state, &s)
     })
     .await
     .map_err(|e| format!("Errore avvio telecomando LAN: {e}"))
 }
 
 fn dispatch_global_action(handle: &AppHandle, ev: GlobalActionEvent) {
+    let state = handle.state::<Arc<AppState>>();
+    let global_shortcuts_enabled = {
+        let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+        load_or_init_settings(&state.settings_path).global_shortcuts_enabled
+    };
+    if !global_shortcuts_enabled {
+        return;
+    }
+
     if let Some(win) = handle.get_webview_window("main") {
         let should_raise = matches!(
             ev.action.as_str(),
-            "home" | "control_center" | "switcher" | "volume" | "mute"
+            "home" | "control_center" | "switcher"
         );
         if should_raise {
+            if let Some(ext_wid) = capture_active_external_window(std::process::id()) {
+                let mut guard = state
+                    .last_external_window
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                *guard = Some(ext_wid);
+            }
             let _ = win.unminimize();
             let _ = win.show();
             let _ = win.set_always_on_top(true);
@@ -723,6 +814,7 @@ fn dispatch_global_action(handle: &AppHandle, ev: GlobalActionEvent) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     clear_clean_exit_sentinel();
+    clear_restart_sentinel();
 
     tauri::Builder::default()
         .setup(|app| {
@@ -750,29 +842,9 @@ pub fn run() {
             }
 
             if initial_settings.remote_enabled {
-                let apps_path_clone = state.apps_path.clone();
-                let handle = app.handle().clone();
-                let _ = state.remote_manager.sync(
-                    true,
-                    initial_settings.remote_port,
-                    initial_settings.remote_pin.clone(),
-                    apps_path_clone,
-                    move |cmd| {
-                        if let Some(win) = handle.get_webview_window("main") {
-                            if matches!(
-                                cmd.action.as_str(),
-                                "home" | "control_center" | "switcher" | "volume_up" | "volume_down" | "mute"
-                            ) {
-                                let _ = win.unminimize();
-                                let _ = win.show();
-                                let _ = win.set_always_on_top(true);
-                                let _ = win.set_focus();
-                            }
-                            let _ = win.emit("hometv://remote-command", cmd);
-                        }
-                    },
-                );
+                let _ = sync_remote_for_handle(app.handle(), &state, &initial_settings);
             }
+            let state_for_win = Arc::clone(&state);
             app.manage(state);
 
             if let Some(win) = app.get_webview_window("main") {
@@ -783,12 +855,19 @@ pub fn run() {
                     let _ = win.set_fullscreen(false);
                 }
                 let _ = win.set_focus();
+                state_for_win
+                    .launcher_focused
+                    .store(win.is_focused().unwrap_or(false), Ordering::SeqCst);
             }
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(focused) => {
+                let state = window.state::<Arc<AppState>>();
+                state.launcher_focused.store(*focused, Ordering::SeqCst);
+            }
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 let state = window.state::<Arc<AppState>>();
                 if !state.allow_exit.load(Ordering::SeqCst) {
                     let keep_alive = {
@@ -811,6 +890,7 @@ pub fn run() {
                     }
                 }
             }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             get_apps,

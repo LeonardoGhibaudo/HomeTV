@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc" xmlns:xi="http://www.w3.org/2001/XInclude">
+  <resistance>
+    <strength>10</strength>
+    <screen_edge_strength>20</screen_edge_strength>
+  </resistance>
+  <focus>
+    <focusNew>yes</focusNew>
+    <followMouse>no</followMouse>
+    <focusLast>yes</focusLast>
+    <underMouse>no</underMouse>
+    <focusDelay>200</focusDelay>
+    <raiseOnFocus>no</raiseOnFocus>
+  </focus>
+  <placement>
+    <policy>Smart</policy>
+    <center>yes</center>
+    <monitor>Primary</monitor>
+    <primaryMonitor>1</primaryMonitor>
+  </placement>
+  <theme>
+    <name>Clearlooks</name>
+    <titleLayout>NLIMC</titleLayout>
+    <keepBorder>no</keepBorder>
+    <animateIconify>no</animateIconify>
+    <font place="ActiveWindow">
+      <name>sans</name>
+      <size>10</size>
+      <weight>bold</weight>
+      <slant>normal</slant>
+    </font>
+    <font place="InactiveWindow">
+      <name>sans</name>
+      <size>10</size>
+      <weight>normal</weight>
+      <slant>normal</slant>
+    </font>
+  </theme>
+  <desktops>
+    <number>1</number>
+    <firstdesk>1</firstdesk>
+    <names>
+      <name>TV</name>
+    </names>
+    <popupTime>0</popupTime>
+  </desktops>
+  <resize>
+    <drawContents>yes</drawContents>
+    <popupShow>Nonpixel</popupShow>
+    <popupPosition>Center</popupPosition>
+  </resize>
+  <margins>
+    <top>0</top>
+    <bottom>0</bottom>
+    <left>0</left>
+    <right>0</right>
+  </margins>
+  <dock>
+    <position>TopLeft</position>
+    <floatingX>0</floatingX>
+    <floatingY>0</floatingY>
+    <noStrut>no</noStrut>
+    <stacking>Above</stacking>
+    <direction>Vertical</direction>
+    <autoHide>no</autoHide>
+    <hideDelay>300</hideDelay>
+    <showDelay>300</showDelay>
+    <moveButton>Middle</moveButton>
+  </dock>
+  <keyboard>
+    <chainQuitKey>C-g</chainQuitKey>
+    <keybind key="A-F4">
+      <action name="Close"/>
+    </keybind>
+    <keybind key="A-Tab">
+      <action name="NextWindow">
+        <finalactions>
+          <action name="Focus"/>
+          <action name="Raise"/>
+          <action name="Unshade"/>
+        </finalactions>
+      </action>
+    </keybind>
+    <!-- HomeTV Global Shortcuts Start -->
+    <!-- Torna alla Home HomeTV da qualsiasi app -->
+    <keybind key="W-h">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null http://127.0.0.1:8766/local/home</command></action>
+    </keybind>
+    <keybind key="A-Home">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null http://127.0.0.1:8766/local/home</command></action>
+    </keybind>
+    <keybind key="XF86HomePage">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null http://127.0.0.1:8766/local/home</command></action>
+    </keybind>
+    <!-- Centro di Controllo Globale (condiviso sopra YouTube/Jellyfin/ecc.) -->
+    <keybind key="W-c">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null http://127.0.0.1:8766/local/control-center</command></action>
+    </keybind>
+    <keybind key="A-c">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null http://127.0.0.1:8766/local/control-center</command></action>
+    </keybind>
+    <keybind key="F9">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null http://127.0.0.1:8766/local/control-center</command></action>
+    </keybind>
+    <!-- App Switcher Globale -->
+    <keybind key="W-Tab">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null http://127.0.0.1:8766/local/switcher</command></action>
+    </keybind>
+    <keybind key="F10">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null http://127.0.0.1:8766/local/switcher</command></action>
+    </keybind>
+    <!-- Volume Globale + Slider OSD -->
+    <keybind key="XF86AudioRaiseVolume">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null "http://127.0.0.1:8766/local/volume?delta=5"</command></action>
+    </keybind>
+    <keybind key="C-A-Up">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null "http://127.0.0.1:8766/local/volume?delta=5"</command></action>
+    </keybind>
+    <keybind key="XF86AudioLowerVolume">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null "http://127.0.0.1:8766/local/volume?delta=-5"</command></action>
+    </keybind>
+    <keybind key="C-A-Down">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null "http://127.0.0.1:8766/local/volume?delta=-5"</command></action>
+    </keybind>
+    <keybind key="XF86AudioMute">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null http://127.0.0.1:8766/local/mute</command></action>
+    </keybind>
+    <keybind key="C-A-m">
+      <action name="Execute"><command>curl -fsS --max-time 1 -o /dev/null http://127.0.0.1:8766/local/mute</command></action>
+    </keybind>
+    <!-- HomeTV Global Shortcuts End -->
+  </keyboard>
+  <mouse>
+    <dragThreshold>1</dragThreshold>
+    <doubleClickTime>500</doubleClickTime>
+    <screenEdgeWarpTime>0</screenEdgeWarpTime>
+    <context name="Frame">
+      <mousebind button="A-Left" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+      <mousebind button="A-Left" action="Drag">
+        <action name="Move"/>
+      </mousebind>
+    </context>
+    <context name="Root">
+      <mousebind button="Right" action="Press">
+        <action name="ShowMenu">
+          <menu>root-menu</menu>
+        </action>
+      </mousebind>
+    </context>
+  </mouse>
+  <applications>
+    <application name="hometv*">
+      <decor>no</decor>
+      <maximized>true</maximized>
+      <fullscreen>true</fullscreen>
+    </application>
+    <application class="Hometv*">
+      <decor>no</decor>
+      <maximized>true</maximized>
+      <fullscreen>true</fullscreen>
+    </application>
+  </applications>
+</openbox_config>

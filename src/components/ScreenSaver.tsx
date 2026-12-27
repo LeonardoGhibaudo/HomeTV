@@ -177,7 +177,15 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
   }) => {
     const [now, setNow] = useState<Date>(() => new Date());
     const [driftIndex, setDriftIndex] = useState(0);
-    const [dynamicSlideIndex, setDynamicSlideIndex] = useState(0);
+    const [slideState, setSlideState] = useState<{
+      current: number;
+      outgoing: number | null;
+      incomingReady: boolean;
+    }>({
+      current: 0,
+      outgoing: null,
+      incomingReady: true,
+    });
     const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
     const armedRef = useRef(false);
@@ -234,8 +242,17 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
       isOpen && isDynamic && !isCustom && !wallpaperUrl && resolvedAnimationsEnabled;
     const displayedPreset =
       isDynamic && !isCustom && !wallpaperUrl
-        ? WALLPAPER_PRESETS[dynamicSlideIndex % WALLPAPER_PRESETS.length]
+        ? WALLPAPER_PRESETS[slideState.current % WALLPAPER_PRESETS.length]
         : activePreset;
+    const outgoingPreset =
+      isDynamic &&
+      !isCustom &&
+      !wallpaperUrl &&
+      slideState.outgoing !== null &&
+      slideState.outgoing % WALLPAPER_PRESETS.length !==
+        slideState.current % WALLPAPER_PRESETS.length
+        ? WALLPAPER_PRESETS[slideState.outgoing % WALLPAPER_PRESETS.length]
+        : null;
 
     const primarySrc =
       wallpaperUrl ||
@@ -247,17 +264,52 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
 
     useEffect(() => {
       if (isOpen) {
-        setDynamicSlideIndex(activePresetIndex);
+        setSlideState({
+          current: activePresetIndex,
+          outgoing: null,
+          incomingReady: true,
+        });
       }
     }, [isOpen, activePresetIndex]);
 
     useEffect(() => {
       if (!dynamicCycleActive) return;
       const cycleTimer = window.setInterval(() => {
-        setDynamicSlideIndex((prev) => (prev + 1) % WALLPAPER_PRESETS.length);
+        setSlideState((prev) => ({
+          current: (prev.current + 1) % WALLPAPER_PRESETS.length,
+          outgoing: prev.current,
+          incomingReady: false,
+        }));
       }, DYNAMIC_CYCLE_INTERVAL_MS);
       return () => window.clearInterval(cycleTimer);
     }, [dynamicCycleActive]);
+
+    useEffect(() => {
+      if (slideState.outgoing === null) return;
+      const outgoingIdx = slideState.outgoing;
+      let rafId2: number | null = null;
+      const rafId1 = window.requestAnimationFrame(() => {
+        rafId2 = window.requestAnimationFrame(() => {
+          setSlideState((prev) =>
+            prev.outgoing === outgoingIdx
+              ? { ...prev, incomingReady: true }
+              : prev
+          );
+        });
+      });
+      const cleanupTimer = window.setTimeout(() => {
+        setSlideState((prev) =>
+          prev.outgoing === outgoingIdx
+            ? { ...prev, outgoing: null, incomingReady: true }
+            : prev
+        );
+      }, 1900);
+      return () => {
+        window.cancelAnimationFrame(rafId1);
+        if (rafId2 !== null) window.cancelAnimationFrame(rafId2);
+        window.clearTimeout(cleanupTimer);
+      };
+    }, [slideState.outgoing]);
 
     useEffect(() => {
       setFailedSrc(null);
@@ -387,7 +439,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
     const ramPercent = Math.min(100, Math.max(0, insights?.ram_percent ?? 0));
     const services = (insights?.services ?? []).slice(
       0,
-      resolvedStyle === "dashboard" ? 10 : 8
+      resolvedStyle === "dashboard" ? 8 : 6
     );
 
     const formattedTime = formatClock(now, resolvedClock24h);
@@ -426,11 +478,11 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
     const insightsCard = (
       <section
         aria-label="Performance Live"
-        className={`liquid-glass-modal rounded-[24px] p-5 flex flex-col justify-between gap-4 ${
+        className={`liquid-glass-modal rounded-[24px] p-4 flex flex-col justify-between gap-3 ${
           resolvedShowServices ? "lg:col-span-6" : ""
         }`}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-[11px] font-medium uppercase tracking-[0.2em] text-white/60">
             Performance Sistema
           </span>
@@ -446,24 +498,24 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* CPU */}
-          <div className="rounded-2xl bg-white/[0.05] border border-white/10 p-3.5">
+          <div className="rounded-2xl bg-white/[0.05] border border-white/10 p-3">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-xs text-white/70">CPU</span>
-              <span className="font-display text-2xl font-semibold tabular-nums text-white">
+              <span className="font-display text-xl sm:text-2xl font-semibold tabular-nums text-white">
                 {insights ? `${cpuPercent.toFixed(1)}%` : "—"}
               </span>
             </div>
-            <div className="mt-2 h-1.5 rounded-full bg-white/12 overflow-hidden">
+            <div className="mt-1.5 h-1.5 rounded-full bg-white/12 overflow-hidden">
               <div
-                className="h-full w-full rounded-full bg-gradient-to-r from-sky-400 to-cyan-300 origin-left transition-transform duration-300 will-change-transform"
+                className="h-full w-full rounded-full bg-gradient-to-r from-sky-400 to-cyan-300 origin-left transition-transform duration-300"
                 style={{
                   transform: `scaleX(${Math.max(0.02, cpuPercent / 100)})`,
                 }}
               />
             </div>
-            <div className="mt-2 text-[11px] font-mono text-white/55">
+            <div className="mt-1.5 text-[11px] font-mono text-white/55 truncate">
               {insights
                 ? `Load ${insights.load_1m.toFixed(2)} · ${insights.cpu_cores} core`
                 : "Caricamento..."}
@@ -471,22 +523,22 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
           </div>
 
           {/* RAM */}
-          <div className="rounded-2xl bg-white/[0.05] border border-white/10 p-3.5">
+          <div className="rounded-2xl bg-white/[0.05] border border-white/10 p-3">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-xs text-white/70">RAM</span>
-              <span className="font-display text-2xl font-semibold tabular-nums text-white">
+              <span className="font-display text-xl sm:text-2xl font-semibold tabular-nums text-white">
                 {insights ? `${ramPercent.toFixed(0)}%` : "—"}
               </span>
             </div>
-            <div className="mt-2 h-1.5 rounded-full bg-white/12 overflow-hidden">
+            <div className="mt-1.5 h-1.5 rounded-full bg-white/12 overflow-hidden">
               <div
-                className="h-full w-full rounded-full bg-gradient-to-r from-violet-400 to-sky-400 origin-left transition-transform duration-300 will-change-transform"
+                className="h-full w-full rounded-full bg-gradient-to-r from-violet-400 to-sky-400 origin-left transition-transform duration-300"
                 style={{
                   transform: `scaleX(${Math.max(0.02, ramPercent / 100)})`,
                 }}
               />
             </div>
-            <div className="mt-2 text-[11px] font-mono text-white/55">
+            <div className="mt-1.5 text-[11px] font-mono text-white/55 truncate">
               {insights
                 ? `${formatRamGb(insights.ram_used_mb)} / ${formatRamGb(insights.ram_total_mb)}`
                 : "Caricamento..."}
@@ -495,7 +547,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
         </div>
 
         {/* Network Throughput */}
-        <div className="flex items-center justify-between gap-3 rounded-2xl bg-white/[0.05] border border-white/10 px-4 py-2.5 text-xs">
+        <div className="flex items-center justify-between gap-3 flex-wrap rounded-2xl bg-white/[0.05] border border-white/10 px-3.5 py-2 text-xs">
           <div className="flex items-center gap-2">
             <span
               className={`w-2 h-2 rounded-full ${
@@ -527,11 +579,11 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
     const servicesCard = (
       <section
         aria-label="Servizi CasaOS Attivi"
-        className={`liquid-glass-modal rounded-[24px] p-5 flex flex-col gap-3 ${
+        className={`liquid-glass-modal rounded-[24px] p-4 flex flex-col gap-2.5 ${
           resolvedShowInsights ? "lg:col-span-6" : ""
         }`}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-[11px] font-medium uppercase tracking-[0.2em] text-white/60">
             Servizi CasaOS &amp; Home Server
           </span>
@@ -543,24 +595,24 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
         </div>
 
         {services.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center py-6 text-xs text-white/55">
+          <div className="flex-1 flex items-center justify-center py-5 text-xs text-white/55">
             Nessun servizio CasaOS o container attivo rilevato.
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {services.map((svc) => {
               const badge = serviceBadge(svc.status);
               return (
                 <div
                   key={svc.id}
-                  className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl bg-white/[0.05] border border-white/10"
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-white/[0.05] border border-white/10"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
                     <span
                       className={`w-2 h-2 rounded-full shrink-0 ${badge.dot}`}
                     />
                     <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-medium text-white truncate">
+                      <div className="text-xs font-medium text-white truncate">
                         {svc.name}
                       </div>
                       <div className="text-[10px] text-white/50 truncate">
@@ -610,23 +662,33 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
         data-screensaver-style={resolvedStyle}
         className="fixed inset-0 z-50 overflow-hidden select-none bg-[#04060d] text-white animate-modal-backdrop"
       >
-        {/* Aerial Wallpaper(s) with smooth GPU crossfade in Dynamic mode + slow Ken Burns motion */}
+        {/* Aerial Wallpaper(s): max 2 <img> nodes (outgoing + active crossfade) to save ~40MB RAM in WebKitGTK */}
         {isDynamic && !isCustom && !wallpaperUrl ? (
-          WALLPAPER_PRESETS.map((preset, idx) => {
-            const isCurrent =
-              idx === dynamicSlideIndex % WALLPAPER_PRESETS.length;
-            return (
+          <>
+            {outgoingPreset && (
               <img
-                key={preset.id}
-                src={preset.imageSrc}
+                key={`outgoing-${outgoingPreset.id}`}
+                src={outgoingPreset.imageSrc}
                 alt=""
                 draggable={false}
-                className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-[1800ms] ease-in-out ${
-                  isCurrent ? "opacity-100" : "opacity-0"
-                } ${kenBurnsEnabled && isCurrent ? "animate-screensaver-kenburns" : ""}`}
+                className="absolute inset-0 w-full h-full object-cover object-center opacity-100"
               />
-            );
-          })
+            )}
+            <img
+              key={`active-${displayedPreset.id}`}
+              src={resolvedSrc}
+              alt=""
+              onError={() => {
+                if (resolvedSrc !== FALLBACK_WALLPAPER_SRC) {
+                  setFailedSrc(primarySrc);
+                }
+              }}
+              draggable={false}
+              className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-[1800ms] ease-in-out ${
+                slideState.incomingReady ? "opacity-100" : "opacity-0"
+              } ${kenBurnsEnabled ? "animate-screensaver-kenburns" : ""}`}
+            />
+          </>
         ) : (
           <img
             src={resolvedSrc}
@@ -643,7 +705,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
           />
         )}
 
-        {/* Dynamic Style: Orbiting Liquid Prism Aurora Ribbons & Ambient Floating Motes */}
+        {/* Dynamic Style: Orbiting Liquid Prism Aurora Ribbons & Lightweight Radial-Gradient Motes */}
         {dynamicMotionActive && (
           <div
             className="pointer-events-none absolute inset-0 overflow-hidden"
@@ -678,10 +740,9 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                 style={{
                   left: mote.left,
                   top: mote.top,
-                  width: `${mote.size}px`,
-                  height: `${mote.size}px`,
-                  backgroundColor: mote.color,
-                  boxShadow: `0 0 ${mote.size * 2.5}px ${mote.color}`,
+                  width: `${mote.size * 3}px`,
+                  height: `${mote.size * 3}px`,
+                  background: `radial-gradient(circle, ${mote.color} 0%, transparent 72%)`,
                   animationDuration: mote.duration,
                   animationDelay: mote.delay,
                 }}
@@ -699,7 +760,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
 
         {/* Foreground Content with subtle OLED pixel-protection drift */}
         <div
-          className="relative z-10 h-full w-full flex flex-col justify-between px-8 sm:px-12 lg:px-16 py-10 sm:py-12 transition-transform duration-[2400ms] ease-out will-change-transform"
+          className="relative z-10 h-full max-h-full w-full flex flex-col justify-between gap-3 px-6 sm:px-10 lg:px-14 py-6 sm:py-8 transition-transform duration-[2400ms] ease-out"
           style={{
             transform: `translate3d(${drift.x}px, ${drift.y}px, 0)`,
           }}
@@ -707,16 +768,16 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
           {/* STYLE 1: AERIAL */}
           {resolvedStyle === "aerial" && (
             <>
-              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-                <div>
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 shrink-0">
+                <div className="min-w-0">
                   {resolvedShowClock && (
                     <>
-                      <p className="text-xs sm:text-sm font-medium uppercase tracking-[0.28em] text-white/75 drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)] mb-2">
+                      <p className="text-xs sm:text-sm font-medium uppercase tracking-[0.26em] text-white/75 drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)] mb-1.5">
                         {formattedDate}
                       </p>
                       <time
                         aria-label="Orologio Salvaschermo"
-                        className="depth-clock-digits block text-[clamp(4.2rem,9.5vw,8.6rem)] font-semibold tracking-[-0.045em] leading-[0.9] tabular-nums"
+                        className="depth-clock-digits block text-[clamp(3.2rem,6.5vw,120px)] font-semibold tracking-[-0.045em] leading-[0.9] tabular-nums"
                       >
                         {formattedTime}
                       </time>
@@ -724,13 +785,13 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                   )}
                 </div>
 
-                <div className="self-start">{statusPill}</div>
+                <div className="self-start shrink-0">{statusPill}</div>
               </div>
 
-              <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-3 min-h-0">
                 {(resolvedShowInsights || resolvedShowServices) && (
                   <div
-                    className={`grid gap-4 lg:gap-5 ${
+                    className={`grid gap-3.5 lg:gap-4 ${
                       resolvedShowInsights && resolvedShowServices
                         ? "grid-cols-1 lg:grid-cols-12"
                         : "grid-cols-1"
@@ -741,12 +802,12 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                   </div>
                 )}
 
-                <div className="flex items-center justify-between text-[11px] text-white/45 px-1">
-                  <span>
+                <div className="flex items-center justify-between gap-3 text-[11px] text-white/45 px-1 shrink-0">
+                  <span className="truncate">
                     {activePreset.name} · Premi un tasto o muovi il puntatore
                     per tornare a HomeTV
                   </span>
-                  <span>HomeTV Aerial</span>
+                  <span className="shrink-0">HomeTV Aerial</span>
                 </div>
               </div>
             </>
@@ -756,21 +817,21 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
           {resolvedStyle === "dynamic" && (
             <>
               {/* Top Bar: Scene badge + Live Host/CasaOS pill */}
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="liquid-glass-pill inline-flex items-center gap-2.5 px-4 py-2 rounded-full text-xs text-white/90">
-                  <span className="w-2 h-2 rounded-full bg-sky-300 shadow-[0_0_10px_rgba(125,211,252,0.95)]" />
-                  <span className="font-display font-semibold tracking-wide text-white">
+              <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="liquid-glass-pill inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full text-xs text-white/90 max-w-full">
+                  <span className="w-2 h-2 rounded-full bg-sky-300 shadow-[0_0_10px_rgba(125,211,252,0.95)] shrink-0" />
+                  <span className="font-display font-semibold tracking-wide text-white truncate">
                     {isCustom ? "Sfondo Personalizzato" : displayedPreset.name}
                   </span>
                   <span className="text-white/40">·</span>
-                  <span className="text-white/65">
+                  <span className="text-white/65 truncate">
                     {isCustom ? "Dinamico" : displayedPreset.subtitle}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-2.5 flex-wrap">
                   {typeof insights?.cpu_temp_c === "number" && (
-                    <span className="liquid-glass-pill px-3.5 py-2 rounded-full text-xs font-mono text-amber-200">
+                    <span className="liquid-glass-pill px-3.5 py-1.5 rounded-full text-xs font-mono text-amber-200">
                       {insights.cpu_temp_c.toFixed(1)} °C
                     </span>
                   )}
@@ -779,15 +840,15 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
               </div>
 
               {/* Centerpiece: Kinetic Sculptural Clock + Iridescent Shimmer Ribbon */}
-              <div className="my-auto flex flex-col items-start max-w-2xl py-4">
+              <div className="my-auto flex flex-col items-start max-w-2xl py-2 min-h-0">
                 {resolvedShowClock && (
                   <>
-                    <p className="text-xs sm:text-sm font-medium uppercase tracking-[0.3em] text-white/80 drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)] mb-2">
+                    <p className="text-xs sm:text-sm font-medium uppercase tracking-[0.28em] text-white/80 drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)] mb-1.5">
                       {formattedDate}
                     </p>
                     <time
                       aria-label="Orologio Salvaschermo"
-                      className="depth-clock-digits inline-flex items-baseline text-[clamp(4.8rem,11.5vw,10rem)] font-semibold tracking-[-0.045em] leading-[0.9] tabular-nums"
+                      className="depth-clock-digits inline-flex items-baseline text-[clamp(3.6rem,7.2vw,136px)] font-semibold tracking-[-0.045em] leading-[0.9] tabular-nums"
                     >
                       <span>{clockParts.hours}</span>
                       <span
@@ -805,7 +866,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                       )}
                     </time>
                     {/* Animated Gemini/Liquid iridescent accent bar */}
-                    <div className="mt-5 w-48 h-[3px] rounded-full bg-white/15 overflow-hidden">
+                    <div className="mt-3.5 w-44 h-[3px] rounded-full bg-white/15 overflow-hidden">
                       <div
                         className={`h-full w-3/4 rounded-full ${
                           dynamicMotionActive ? "animate-dynamic-ribbon" : ""
@@ -821,13 +882,13 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
               </div>
 
               {/* Bottom Floating Dynamic Telemetry & Services Dock */}
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-2.5 shrink-0">
                 {(resolvedShowInsights || resolvedShowServices) && (
-                  <div className="liquid-glass-modal rounded-[26px] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="liquid-glass-modal rounded-[24px] p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
                     {resolvedShowInsights && (
-                      <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+                      <div className="flex flex-wrap items-center gap-4 sm:gap-5">
                         {/* CPU pill meter */}
-                        <div className="min-w-[125px]">
+                        <div className="min-w-[7.5rem]">
                           <div className="flex items-baseline justify-between gap-2 text-xs">
                             <span className="uppercase tracking-[0.16em] text-white/55 text-[10px]">
                               CPU
@@ -838,7 +899,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                           </div>
                           <div className="mt-1.5 h-1.5 rounded-full bg-white/12 overflow-hidden">
                             <div
-                              className="h-full w-full rounded-full bg-gradient-to-r from-sky-400 via-cyan-300 to-indigo-300 origin-left transition-transform duration-500 will-change-transform"
+                              className="h-full w-full rounded-full bg-gradient-to-r from-sky-400 via-cyan-300 to-indigo-300 origin-left transition-transform duration-500"
                               style={{
                                 transform: `scaleX(${Math.max(0.03, cpuPercent / 100)})`,
                               }}
@@ -847,7 +908,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                         </div>
 
                         {/* RAM pill meter */}
-                        <div className="min-w-[140px]">
+                        <div className="min-w-[8.5rem]">
                           <div className="flex items-baseline justify-between gap-2 text-xs">
                             <span className="uppercase tracking-[0.16em] text-white/55 text-[10px]">
                               RAM
@@ -858,7 +919,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                           </div>
                           <div className="mt-1.5 h-1.5 rounded-full bg-white/12 overflow-hidden">
                             <div
-                              className="h-full w-full rounded-full bg-gradient-to-r from-violet-400 via-fuchsia-400 to-sky-400 origin-left transition-transform duration-500 will-change-transform"
+                              className="h-full w-full rounded-full bg-gradient-to-r from-violet-400 via-fuchsia-400 to-sky-400 origin-left transition-transform duration-500"
                               style={{
                                 transform: `scaleX(${Math.max(0.03, ramPercent / 100)})`,
                               }}
@@ -867,7 +928,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                         </div>
 
                         {/* Live RX/TX badge */}
-                        <div className="flex items-center gap-3 px-3.5 py-2 rounded-2xl bg-white/[0.06] border border-white/10 text-xs font-mono tabular-nums">
+                        <div className="flex items-center gap-3 px-3 py-1.5 rounded-2xl bg-white/[0.06] border border-white/10 text-xs font-mono tabular-nums">
                           <span className="text-emerald-200">
                             ↓{" "}
                             {insights
@@ -898,12 +959,12 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                             return (
                               <span
                                 key={svc.id}
-                                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.07] border border-white/12 text-xs text-white/90"
+                                className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.07] border border-white/12 text-xs text-white/90"
                               >
                                 <span
                                   className={`w-2 h-2 rounded-full shrink-0 ${badge.dot}`}
                                 />
-                                <span className="font-medium truncate max-w-[120px]">
+                                <span className="font-medium truncate max-w-[7.5rem]">
                                   {svc.name}
                                 </span>
                                 {svc.port && (
@@ -921,19 +982,19 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                 )}
 
                 {/* Bottom subtle hints + wallpaper slide indicator */}
-                <div className="flex items-center justify-between text-[11px] text-white/45 px-1">
-                  <span>
+                <div className="flex items-center justify-between gap-3 text-[11px] text-white/45 px-1">
+                  <span className="truncate">
                     Modalità Dinamica · Premi un tasto o muovi il puntatore per
                     tornare a HomeTV
                   </span>
                   {!isCustom && !wallpaperUrl ? (
                     <div
-                      className="flex items-center gap-1.5"
+                      className="flex items-center gap-1.5 shrink-0"
                       aria-label="Sfondo in riproduzione"
                     >
                       {WALLPAPER_PRESETS.map((preset, idx) => {
                         const active =
-                          idx === dynamicSlideIndex % WALLPAPER_PRESETS.length;
+                          idx === slideState.current % WALLPAPER_PRESETS.length;
                         return (
                           <span
                             key={preset.id}
@@ -947,7 +1008,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                       })}
                     </div>
                   ) : (
-                    <span>HomeTV Dynamic</span>
+                    <span className="shrink-0">HomeTV Dynamic</span>
                   )}
                 </div>
               </div>
@@ -957,7 +1018,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
           {/* STYLE 2: MINIMAL (OLED-conscious tranquil lower-third / centered) */}
           {resolvedStyle === "minimal" && (
             <>
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
                 <div className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full bg-black/30 border border-white/10 text-[11px] text-white/75">
                   <span
                     className={`w-2 h-2 rounded-full ${
@@ -996,7 +1057,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                   <>
                     <time
                       aria-label="Orologio Salvaschermo"
-                      className="depth-clock-digits block text-[clamp(5rem,12vw,10.5rem)] font-semibold tracking-[-0.045em] leading-[0.9] tabular-nums"
+                      className="depth-clock-digits block text-[clamp(4rem,9vw,156px)] font-semibold tracking-[-0.045em] leading-[0.9] tabular-nums"
                     >
                       {formattedTime}
                     </time>
@@ -1007,9 +1068,9 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                 )}
               </div>
 
-              <div className="flex items-center justify-between text-[11px] text-white/40 px-1">
-                <span>Modalità Minimale · Premi un tasto per tornare</span>
-                <span>HomeTV</span>
+              <div className="flex items-center justify-between gap-3 text-[11px] text-white/40 px-1 shrink-0">
+                <span className="truncate">Modalità Minimale · Premi un tasto per tornare</span>
+                <span className="shrink-0">HomeTV</span>
               </div>
             </>
           )}
@@ -1017,21 +1078,21 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
           {/* STYLE 3: DASHBOARD (Living-room Server HUD) */}
           {resolvedStyle === "dashboard" && (
             <>
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-white/12">
-                <div className="flex items-baseline gap-5 flex-wrap">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-white/12 shrink-0">
+                <div className="flex items-baseline gap-4 flex-wrap min-w-0">
                   {resolvedShowClock ? (
                     <>
                       <time
                         aria-label="Orologio Salvaschermo"
-                        className="depth-clock-digits text-[clamp(3.2rem,6vw,5.2rem)] font-semibold tracking-[-0.04em] leading-none tabular-nums"
+                        className="depth-clock-digits text-[clamp(2.4rem,4.2vw,72px)] font-semibold tracking-[-0.04em] leading-none tabular-nums"
                       >
                         {formattedTime}
                       </time>
-                      <div>
+                      <div className="min-w-0">
                         <p className="text-xs sm:text-sm font-medium uppercase tracking-[0.22em] text-white/80">
                           {formattedDate}
                         </p>
-                        <p className="text-xs font-mono text-white/55 mt-1">
+                        <p className="text-xs font-mono text-white/55 mt-0.5 truncate">
                           {insights?.hostname || "HomeTV"} ·{" "}
                           {insights?.os || "linux"} · Uptime{" "}
                           {insights ? formatUptime(insights.uptime_secs) : "—"}
@@ -1051,9 +1112,9 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                   )}
                 </div>
 
-                <div className="flex items-center gap-2.5 flex-wrap self-start md:self-center">
+                <div className="flex items-center gap-2.5 flex-wrap self-start md:self-center shrink-0">
                   {typeof insights?.cpu_temp_c === "number" && (
-                    <span className="liquid-glass-pill px-3.5 py-2 rounded-full text-xs font-mono text-amber-200">
+                    <span className="liquid-glass-pill px-3.5 py-1.5 rounded-full text-xs font-mono text-amber-200">
                       Temp {insights.cpu_temp_c.toFixed(1)} °C
                     </span>
                   )}
@@ -1061,10 +1122,10 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                 </div>
               </div>
 
-              <div className="flex-1 flex flex-col justify-center py-4">
+              <div className="flex-1 min-h-0 flex flex-col justify-center py-2">
                 {resolvedShowInsights || resolvedShowServices ? (
                   <div
-                    className={`grid gap-5 ${
+                    className={`grid gap-4 ${
                       resolvedShowInsights && resolvedShowServices
                         ? "grid-cols-1 lg:grid-cols-12"
                         : "grid-cols-1"
@@ -1086,12 +1147,12 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                 )}
               </div>
 
-              <div className="flex items-center justify-between text-[11px] text-white/45 px-1">
-                <span>
+              <div className="flex items-center justify-between gap-3 text-[11px] text-white/45 px-1 shrink-0">
+                <span className="truncate">
                   Dashboard Server · Premi un tasto o muovi il puntatore per
                   tornare a HomeTV
                 </span>
-                <span>HomeTV HUD</span>
+                <span className="shrink-0">HomeTV HUD</span>
               </div>
             </>
           )}

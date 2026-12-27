@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { getPreviewMockOverrides, isTauriRuntime } from "../lib/tauri";
 import { ActiveSurface, FocusZone } from "../types";
 
 export type NavDirection = "up" | "down" | "left" | "right";
@@ -1082,5 +1083,15 @@ export function useNavigation({
     };
   }, []);
 
-  return { gamepadConnected: Boolean(gamepadName), gamepadName };
+  const previewGamepadName = !isTauriRuntime()
+    ? getPreviewMockOverrides().gamepadConnected
+      ? getPreviewMockOverrides().gamepadName || "Xbox Wireless Controller"
+      : null
+    : null;
+  const effectiveGamepadName = gamepadName ?? previewGamepadName;
+
+  return {
+    gamepadConnected: Boolean(effectiveGamepadName),
+    gamepadName: effectiveGamepadName,
+  };
 }

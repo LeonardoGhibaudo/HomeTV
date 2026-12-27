@@ -3,13 +3,25 @@ use crate::hardware::{
     detect_lan_ipv4, get_audio_state_blocking, set_audio_volume_blocking,
     toggle_audio_mute_blocking,
 };
+use crate::system::find_in_path;
+#[cfg(target_os = "linux")]
+use crate::system::system_command;
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
+use std::env;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "linux")]
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+const MAX_REMOTE_TYPE_TEXT_CHARS: usize = 256;
+const MAX_REMOTE_HEADER_BYTES: usize = 4096;
+const MAX_REMOTE_BODY_BYTES: usize = 16384;
+const MAX_REMOTE_WORKERS: usize = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteServerStatus {
@@ -22,11 +34,277 @@ pub struct RemoteServerStatus {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteCommandPayload {
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteDispatchTarget {
+    Launcher,
+    External,
+    Audio,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RemoteDispatchOutcome {
+    pub ok: bool,
+    pub target: RemoteDispatchTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Abstraction for injecting keyboard/media input into active external X11 applications
+/// (such as Chromium/YouTube TV, Jellyfin, Kodi, VLC) when HomeTV is not the focused window.
+pub trait ExternalInputDispatcher: Send + Sync {
+    fn dispatch_external(&self, cmd: &RemoteCommandPayload) -> Result<(), String>;
+}
+
+/// Production X11 external-window dispatcher powered by `xdotool`.
+/// Uses `system_command` so AppImage `LD_LIBRARY_PATH`/`LD_PRELOAD` never breaks host binaries,
+/// and guarantees `DISPLAY` defaults to `:0`.
+pub struct XdotoolDispatcher;
+
+impl ExternalInputDispatcher for XdotoolDispatcher {
+    fn dispatch_external(&self, cmd: &RemoteCommandPayload) -> Result<(), String> {
+        let args = map_action_to_xdotool_args(&cmd.action, cmd.value.as_deref())?;
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = args;
+            return Err(
+                "Controllo remoto di app esterne (YouTube/Jellyfin) disponibile sull'host Linux X11 con xdotool."
+                    .to_string(),
+            );
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            let Some(xdotool_bin) = find_in_path("xdotool") else {
+                return Err(
+                    "Installa 'xdotool' su Debian (sudo apt install -y xdotool) per controllare YouTube e le app esterne dal telecomando."
+                        .to_string(),
+                );
+            };
+
+            let display = env::var("DISPLAY")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| ":0".to_string());
+
+            // Check that an active X11 window exists before injecting keys
+            let active_win = system_command(&xdotool_bin)
+                .env("DISPLAY", &display)
+                .arg("getactivewindow")
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| format!("Impossibile interrogare la finestra X11 attiva: {e}"))?;
+
+            let win_id = String::from_utf8_lossy(&active_win.stdout).trim().to_string();
+            if !active_win.status.success() || win_id.is_empty() {
+                return Err(
+                    "Nessuna finestra esterna attiva rilevata su DISPLAY (riapri YouTube o premi Home)."
+                        .to_string(),
+                );
+            }
+
+            // Ensure we never send XTest keys to HomeTV itself
+            if let Ok(pid_out) = system_command(&xdotool_bin)
+                .env("DISPLAY", &display)
+                .args(["getwindowpid", &win_id])
+                .stdin(Stdio::null())
+                .output()
+            {
+                if pid_out.status.success() {
+                    if let Ok(win_pid) =
+                        String::from_utf8_lossy(&pid_out.stdout).trim().parse::<u32>()
+                    {
+                        if win_pid == std::process::id() {
+                            return Err(
+                                "HomeTV è la finestra attiva: nessun input inviato all'app esterna."
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+            }
+
+            let out = system_command(&xdotool_bin)
+                .env("DISPLAY", &display)
+                .args(&args)
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| format!("Errore invio comando X11 via xdotool: {e}"))?;
+
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                return Err(format!(
+                    "xdotool non ha potuto inviare il comando all'app attiva: {}",
+                    stderr.trim()
+                ));
+            }
+
+            Ok(())
+        }
+    }
+}
+
+/// Maps a remote action to shell-free `xdotool` argv for controlling external X11 apps
+/// (YouTube TV in Chromium, Jellyfin, Kodi, VLC, etc.).
+pub fn map_action_to_xdotool_args(action: &str, value: Option<&str>) -> Result<Vec<String>, String> {
+    let key = match action {
+        "nav_up" => Some("Up"),
+        "nav_down" => Some("Down"),
+        "nav_left" => Some("Left"),
+        "nav_right" => Some("Right"),
+        "select" => Some("Return"),
+        "back" => Some("Escape"),
+        "play_pause" => Some("space"),
+        "media_next" => Some("XF86AudioNext"),
+        "media_prev" => Some("XF86AudioPrev"),
+        "fullscreen_toggle" => Some("f"),
+        "type_text" => {
+            let raw = value.unwrap_or("");
+            let cleaned: String = raw
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_REMOTE_TYPE_TEXT_CHARS)
+                .collect();
+            let trimmed = cleaned.trim();
+            if trimmed.is_empty() {
+                return Err("Testo vuoto da inviare all'app esterna.".to_string());
+            }
+            return Ok(vec![
+                "type".to_string(),
+                "--clearmodifiers".to_string(),
+                "--delay".to_string(),
+                "12".to_string(),
+                "--".to_string(),
+                trimmed.to_string(),
+            ]);
+        }
+        _ => None,
+    };
+
+    if let Some(k) = key {
+        Ok(vec![
+            "key".to_string(),
+            "--clearmodifiers".to_string(),
+            k.to_string(),
+        ])
+    } else {
+        Err(format!(
+            "Azione '{action}' non mappabile su finestra esterna."
+        ))
+    }
+}
+
+/// Returns true if an action is an input/playback command that should be forwarded
+/// to the active external app when HomeTV is not focused.
+pub fn is_external_forwardable_action(action: &str) -> bool {
+    matches!(
+        action,
+        "nav_up"
+            | "nav_down"
+            | "nav_left"
+            | "nav_right"
+            | "select"
+            | "back"
+            | "type_text"
+            | "play_pause"
+            | "media_next"
+            | "media_prev"
+            | "fullscreen_toggle"
+    )
+}
+
+/// Returns true if an action should ALWAYS raise and control the HomeTV launcher itself.
+pub fn is_launcher_only_action(action: &str) -> bool {
+    matches!(
+        action,
+        "home"
+            | "open_casaos"
+            | "open_screensaver"
+            | "open_control_center"
+            | "open_search"
+            | "open_settings"
+            | "launch_app"
+    )
+}
+
+pub fn is_allowed_remote_action(action: &str) -> bool {
+    is_external_forwardable_action(action)
+        || is_launcher_only_action(action)
+        || matches!(action, "volume_up" | "volume_down" | "volume_mute")
+}
+
+/// Routes a validated remote command to host audio, active external app, or HomeTV launcher.
+pub fn dispatch_remote_command<F, G>(
+    cmd: RemoteCommandPayload,
+    is_launcher_focused: &G,
+    external_dispatcher: &dyn ExternalInputDispatcher,
+    on_launcher_command: &F,
+) -> RemoteDispatchOutcome
+where
+    F: Fn(RemoteCommandPayload),
+    G: Fn() -> bool,
+{
+    match cmd.action.as_str() {
+        "volume_up" => {
+            let cur = get_audio_state_blocking();
+            let _ = set_audio_volume_blocking(cur.volume_percent.saturating_add(5));
+            on_launcher_command(cmd);
+            RemoteDispatchOutcome {
+                ok: true,
+                target: RemoteDispatchTarget::Audio,
+                error: None,
+            }
+        }
+        "volume_down" => {
+            let cur = get_audio_state_blocking();
+            let _ = set_audio_volume_blocking(cur.volume_percent.saturating_sub(5));
+            on_launcher_command(cmd);
+            RemoteDispatchOutcome {
+                ok: true,
+                target: RemoteDispatchTarget::Audio,
+                error: None,
+            }
+        }
+        "volume_mute" => {
+            let _ = toggle_audio_mute_blocking();
+            on_launcher_command(cmd);
+            RemoteDispatchOutcome {
+                ok: true,
+                target: RemoteDispatchTarget::Audio,
+                error: None,
+            }
+        }
+        action if is_external_forwardable_action(action) && !is_launcher_focused() => {
+            match external_dispatcher.dispatch_external(&cmd) {
+                Ok(()) => RemoteDispatchOutcome {
+                    ok: true,
+                    target: RemoteDispatchTarget::External,
+                    error: None,
+                },
+                Err(err) => RemoteDispatchOutcome {
+                    ok: false,
+                    target: RemoteDispatchTarget::External,
+                    error: Some(err),
+                },
+            }
+        }
+        _ => {
+            on_launcher_command(cmd);
+            RemoteDispatchOutcome {
+                ok: true,
+                target: RemoteDispatchTarget::Launcher,
+                error: None,
+            }
+        }
+    }
 }
 
 pub struct RemoteServerHandle {
@@ -84,16 +362,18 @@ impl RemoteServerManager {
         }
     }
 
-    pub fn sync<F>(
+    pub fn sync<F, G>(
         &self,
         enabled: bool,
         port: u16,
         pin: String,
         apps_path: PathBuf,
+        is_launcher_focused: G,
         on_command: F,
     ) -> RemoteServerStatus
     where
         F: Fn(RemoteCommandPayload) + Send + Sync + 'static,
+        G: Fn() -> bool + Send + Sync + 'static,
     {
         let clean_pin = pin.trim().to_string();
         {
@@ -134,7 +414,9 @@ impl RemoteServerManager {
                     lan_ip: lan_ip.clone(),
                     url: build_remote_url(&lan_ip, port, &clean_pin),
                     pin_required: !clean_pin.is_empty(),
-                    error: Some(format!("Impossibile avviare il telecomando sulla porta {port}: {e}")),
+                    error: Some(format!(
+                        "Impossibile avviare il telecomando sulla porta {port}: {e}"
+                    )),
                 };
             }
         };
@@ -144,19 +426,80 @@ impl RemoteServerManager {
         let running_thread = Arc::clone(&running);
         let pin_thread = clean_pin.clone();
         let cb = Arc::new(on_command);
+        let focus_check = Arc::new(is_launcher_focused);
+        let external_dispatcher: Arc<dyn ExternalInputDispatcher> = Arc::new(XdotoolDispatcher);
 
         let _ = std::thread::Builder::new()
             .name("hometv-remote".to_string())
             .stack_size(256 * 1024)
             .spawn(move || {
+                let active_workers = Arc::new(AtomicUsize::new(0));
                 for incoming in listener.incoming() {
                     if !running_thread.load(Ordering::SeqCst) {
                         break;
                     }
                     if let Ok(mut stream) = incoming {
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-                        let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
-                        handle_http_connection(&mut stream, &pin_thread, &apps_path, cb.as_ref());
+                        let mut cur = active_workers.load(Ordering::SeqCst);
+                        let acquired = loop {
+                            if cur >= MAX_REMOTE_WORKERS {
+                                break false;
+                            }
+                            match active_workers.compare_exchange(
+                                cur,
+                                cur + 1,
+                                Ordering::SeqCst,
+                                Ordering::SeqCst,
+                            ) {
+                                Ok(_) => break true,
+                                Err(actual) => cur = actual,
+                            }
+                        };
+
+                        if !acquired {
+                            let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+                            write_http_response(
+                                &mut stream,
+                                "503 Service Unavailable",
+                                "application/json",
+                                br#"{"ok":false,"error":"Server telecomando occupato, riprova."}"#,
+                            );
+                            continue;
+                        }
+
+                        struct WorkerSlotGuard(Arc<AtomicUsize>);
+                        impl Drop for WorkerSlotGuard {
+                            fn drop(&mut self) {
+                                self.0.fetch_sub(1, Ordering::SeqCst);
+                            }
+                        }
+
+                        let slot_guard = WorkerSlotGuard(Arc::clone(&active_workers));
+                        let pin_worker = pin_thread.clone();
+                        let apps_path_worker = apps_path.clone();
+                        let focus_worker = Arc::clone(&focus_check);
+                        let dispatcher_worker = Arc::clone(&external_dispatcher);
+                        let cb_worker = Arc::clone(&cb);
+
+                        let spawn_res = std::thread::Builder::new()
+                            .name("hometv-remote-worker".to_string())
+                            .stack_size(128 * 1024)
+                            .spawn(move || {
+                                let _guard = slot_guard;
+                                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                                let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+                                handle_http_connection(
+                                    &mut stream,
+                                    &pin_worker,
+                                    &apps_path_worker,
+                                    focus_worker.as_ref(),
+                                    dispatcher_worker.as_ref(),
+                                    cb_worker.as_ref(),
+                                );
+                            });
+
+                        if spawn_res.is_err() {
+                            // slot_guard dropped here automatically if spawn fails
+                        }
                     }
                 }
             });
@@ -192,29 +535,6 @@ pub fn validate_remote_pin(expected_pin: &str, provided_pin: Option<&str>) -> bo
     provided_pin.map(|p| p.trim() == expected).unwrap_or(false)
 }
 
-pub fn is_allowed_remote_action(action: &str) -> bool {
-    matches!(
-        action,
-        "nav_up"
-            | "nav_down"
-            | "nav_left"
-            | "nav_right"
-            | "select"
-            | "back"
-            | "home"
-            | "open_casaos"
-            | "open_screensaver"
-            | "open_control_center"
-            | "open_search"
-            | "open_settings"
-            | "launch_app"
-            | "type_text"
-            | "volume_up"
-            | "volume_down"
-            | "volume_mute"
-    )
-}
-
 fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
     let header = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -224,23 +544,72 @@ fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str,
     let _ = stream.write_all(body);
 }
 
-fn handle_http_connection<F>(
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+pub(crate) fn status_for_dispatch_outcome(outcome: &RemoteDispatchOutcome) -> &'static str {
+    if outcome.ok {
+        return "200 OK";
+    }
+    let err_lower = outcome
+        .error
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if err_lower.contains("nessuna finestra")
+        || err_lower.contains("finestra esterna") && !err_lower.contains("xdotool")
+        || err_lower.contains("finestra attiva") && !err_lower.contains("impossibile interrogare")
+    {
+        "422 Unprocessable Entity"
+    } else if err_lower.contains("xdotool")
+        || err_lower.contains("linux x11")
+        || err_lower.contains("impossibile interrogare")
+        || err_lower.contains("display")
+    {
+        "503 Service Unavailable"
+    } else {
+        "422 Unprocessable Entity"
+    }
+}
+
+fn handle_http_connection<F, G>(
     stream: &mut TcpStream,
     expected_pin: &str,
     apps_path: &PathBuf,
+    is_launcher_focused: &G,
+    external_dispatcher: &dyn ExternalInputDispatcher,
     on_command: &F,
 ) where
     F: Fn(RemoteCommandPayload),
+    G: Fn() -> bool,
 {
-    let mut buf = vec![0u8; 8192];
-    let n = match stream.read(&mut buf) {
-        Ok(n) if n > 0 => n,
-        _ => return,
+    let mut head_buf = [0u8; MAX_REMOTE_HEADER_BYTES];
+    let mut head_len = 0usize;
+    let header_end = loop {
+        if let Some(pos) = find_header_end(&head_buf[..head_len]) {
+            break pos;
+        }
+        if head_len >= head_buf.len() {
+            write_http_response(
+                stream,
+                "413 Payload Too Large",
+                "application/json",
+                br#"{"error":"Intestazioni richiesta troppo grandi"}"#,
+            );
+            return;
+        }
+        match stream.read(&mut head_buf[head_len..]) {
+            Ok(0) => return,
+            Ok(n) => head_len += n,
+            Err(_) => return,
+        }
     };
-    let req_str = String::from_utf8_lossy(&buf[..n]);
-    let Some((head, body)) = req_str.split_once("\r\n\r\n") else {
-        return;
-    };
+
+    let head = String::from_utf8_lossy(&head_buf[..header_end]);
+    let body_start = header_end + 4;
+    let already_read_body = &head_buf[body_start..head_len];
+
     let mut lines = head.lines();
     let Some(request_line) = lines.next() else {
         return;
@@ -251,10 +620,31 @@ fn handle_http_connection<F>(
     let path = raw_path.split('?').next().unwrap_or("/");
 
     let mut header_pin: Option<String> = None;
+    let mut content_length: Option<usize> = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             if k.trim().eq_ignore_ascii_case("x-hometv-pin") {
                 header_pin = Some(v.trim().to_string());
+            } else if k.trim().eq_ignore_ascii_case("content-length") {
+                let Ok(len) = v.trim().parse::<usize>() else {
+                    write_http_response(
+                        stream,
+                        "400 Bad Request",
+                        "application/json",
+                        br#"{"error":"Content-Length non valido"}"#,
+                    );
+                    return;
+                };
+                if len > MAX_REMOTE_BODY_BYTES {
+                    write_http_response(
+                        stream,
+                        "413 Payload Too Large",
+                        "application/json",
+                        br#"{"error":"Payload comando troppo grande"}"#,
+                    );
+                    return;
+                }
+                content_length = Some(len);
             }
         }
     }
@@ -280,6 +670,7 @@ fn handle_http_connection<F>(
             }
             let apps = load_or_init_apps(apps_path).unwrap_or_default();
             let audio = get_audio_state_blocking();
+            let launcher_focused = is_launcher_focused();
             let payload = serde_json::json!({
                 "apps": apps.iter().map(|a| serde_json::json!({
                     "id": a.id,
@@ -287,7 +678,9 @@ fn handle_http_connection<F>(
                     "accent": a.accent
                 })).collect::<Vec<_>>(),
                 "audio": audio,
-                "pin_required": !expected_pin.is_empty()
+                "pin_required": !expected_pin.is_empty(),
+                "target_mode": if launcher_focused { "launcher" } else { "external" },
+                "xdotool_available": find_in_path("xdotool").is_some()
             });
             let json = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec());
             write_http_response(stream, "200 OK", "application/json", &json);
@@ -302,6 +695,47 @@ fn handle_http_connection<F>(
                 );
                 return;
             }
+
+            let mut owned_body = Vec::new();
+            let body_bytes: &[u8] = if let Some(target_len) = content_length {
+                if already_read_body.len() >= target_len {
+                    &already_read_body[..target_len]
+                } else {
+                    owned_body.reserve(target_len);
+                    owned_body.extend_from_slice(already_read_body);
+                    let mut chunk = [0u8; 2048];
+                    while owned_body.len() < target_len {
+                        let remaining = target_len - owned_body.len();
+                        let to_read = remaining.min(chunk.len());
+                        match stream.read(&mut chunk[..to_read]) {
+                            Ok(0) => {
+                                write_http_response(
+                                    stream,
+                                    "400 Bad Request",
+                                    "application/json",
+                                    br#"{"error":"Corpo richiesta incompleto"}"#,
+                                );
+                                return;
+                            }
+                            Ok(n) => owned_body.extend_from_slice(&chunk[..n]),
+                            Err(_) => {
+                                write_http_response(
+                                    stream,
+                                    "400 Bad Request",
+                                    "application/json",
+                                    br#"{"error":"Timeout lettura corpo richiesta"}"#,
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    &owned_body
+                }
+            } else {
+                already_read_body
+            };
+
+            let body = String::from_utf8_lossy(body_bytes);
             let Ok(cmd) = serde_json::from_str::<RemoteCommandPayload>(body.trim()) else {
                 write_http_response(
                     stream,
@@ -321,25 +755,15 @@ fn handle_http_connection<F>(
                 return;
             }
 
-            // Execute hardware volume actions directly on the host
-            match cmd.action.as_str() {
-                "volume_up" => {
-                    let cur = get_audio_state_blocking();
-                    let _ = set_audio_volume_blocking(cur.volume_percent.saturating_add(5));
-                }
-                "volume_down" => {
-                    let cur = get_audio_state_blocking();
-                    let _ = set_audio_volume_blocking(cur.volume_percent.saturating_sub(5));
-                }
-                "volume_mute" => {
-                    let _ = toggle_audio_mute_blocking();
-                }
-                _ => {
-                    on_command(cmd);
-                }
-            }
-
-            write_http_response(stream, "200 OK", "application/json", br#"{"ok":true}"#);
+            let outcome = dispatch_remote_command(
+                cmd,
+                is_launcher_focused,
+                external_dispatcher,
+                on_command,
+            );
+            let status = status_for_dispatch_outcome(&outcome);
+            let json = serde_json::to_vec(&outcome).unwrap_or_else(|_| br#"{"ok":false}"#.to_vec());
+            write_http_response(stream, status, "application/json", &json);
         }
         _ => {
             write_http_response(
@@ -361,13 +785,14 @@ const REMOTE_HTML: &str = r#"<!doctype html>
 <style>
   :root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,sans-serif;}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
-  body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#141d34 0%,#070911 65%);color:#fff;padding:18px 16px 32px;display:flex;flex-direction:column;gap:16px;max-width:440px;margin-inline:auto;}
+  body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#141d34 0%,#070911 65%);color:#fff;padding:18px 16px 32px;display:flex;flex-direction:column;gap:14px;max-width:440px;margin-inline:auto;}
   .glass{background:linear-gradient(135deg,rgba(255,255,255,.14),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.18);border-radius:24px;box-shadow:inset 0 1px 1px rgba(255,255,255,.3),0 14px 32px rgba(0,0,0,.45);}
   header{display:flex;align-items:center;justify-content:space-between;padding:4px 4px 0;}
   h1{font-size:18px;letter-spacing:.14em;text-transform:uppercase;margin:0;opacity:.92;}
   .badge{font-size:11px;padding:5px 10px;border-radius:99px;background:rgba(56,189,248,.18);border:1px solid rgba(56,189,248,.35);color:#bae6fd;}
+  .badge.ext{background:rgba(16,185,129,.2);border-color:rgba(52,211,153,.4);color:#a7f3d0;}
   .dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:16px;}
-  button{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#fff;border-radius:18px;font-size:15px;font-weight:600;padding:15px 10px;cursor:pointer;transition:transform .12s ease,background .12s ease;}
+  button{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#fff;border-radius:18px;font-size:15px;font-weight:600;padding:14px 10px;cursor:pointer;transition:transform .12s ease,background .12s ease;}
   button:active{transform:scale(.94);background:rgba(255,255,255,.22);}
   .ok{background:#fff;color:#000;border-color:#fff;border-radius:50%;aspect-ratio:1/1;font-size:16px;}
   .row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;}
@@ -405,18 +830,24 @@ const REMOTE_HTML: &str = r#"<!doctype html>
   </div>
 
   <div class="row">
+    <button onclick="send('media_prev')">⏮ Prec</button>
+    <button onclick="send('play_pause')">⏯ Play</button>
+    <button onclick="send('media_next')">⏭ Succ</button>
+  </div>
+
+  <div class="row">
     <button onclick="send('volume_down')">Vol −</button>
     <button onclick="send('volume_mute')">Muto</button>
     <button onclick="send('volume_up')">Vol +</button>
   </div>
 
   <div class="row-2">
+    <button onclick="send('open_search')">⇄ App Switcher</button>
     <button onclick="send('open_casaos')">CasaOS</button>
-    <button onclick="send('open_screensaver')">Salvaschermo</button>
   </div>
 
   <form class="glass text-form" onsubmit="sendText(event)">
-    <input id="txt" type="text" placeholder="Scrivi testo sulla TV..." autocomplete="off" />
+    <input id="txt" type="text" placeholder="Scrivi testo su HomeTV o YouTube..." autocomplete="off" />
     <button type="submit" style="padding:10px 16px;background:#fff;color:#000;">Invia</button>
   </form>
 
@@ -428,6 +859,17 @@ const REMOTE_HTML: &str = r#"<!doctype html>
 const params = new URLSearchParams(location.search);
 let pin = params.get('pin') || localStorage.getItem('hometv_remote_pin') || '';
 if (pin) localStorage.setItem('hometv_remote_pin', pin);
+
+function updateTargetBadge(mode) {
+  const el = document.getElementById('status');
+  if (mode === 'external') {
+    el.textContent = 'App esterna';
+    el.classList.add('ext');
+  } else {
+    el.textContent = 'HomeTV';
+    el.classList.remove('ext');
+  }
+}
 
 async function api(path, opts = {}) {
   const headers = Object.assign({'Content-Type':'application/json'}, opts.headers || {});
@@ -442,13 +884,29 @@ async function api(path, opts = {}) {
     }
     throw new Error('PIN richiesto');
   }
-  return res.json();
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (_) {
+    data = null;
+  }
+  if (!res.ok) {
+    const msg = (data && (data.error || data.message)) || ('Errore HTTP ' + res.status);
+    throw new Error(msg);
+  }
+  return data;
 }
 
 async function send(action, value) {
   try {
     document.getElementById('err').textContent = '';
-    await api('/api/command', { method: 'POST', body: JSON.stringify({ action, value }) });
+    const data = await api('/api/command', { method: 'POST', body: JSON.stringify({ action, value }) });
+    if (data && data.target) {
+      updateTargetBadge(data.target === 'external' ? 'external' : 'launcher');
+    }
+    if (data && data.ok === false && data.error) {
+      document.getElementById('err').textContent = data.error;
+    }
   } catch (e) {
     document.getElementById('err').textContent = e.message || 'Errore connessione';
   }
@@ -466,6 +924,7 @@ function sendText(e) {
 async function loadState() {
   try {
     const data = await api('/api/state');
+    if (data.target_mode) updateTargetBadge(data.target_mode);
     const box = document.getElementById('apps');
     box.innerHTML = '';
     (data.apps || []).forEach(app => {
@@ -489,6 +948,38 @@ loadState();
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    struct MockExternalDispatcher {
+        recorded: Mutex<Vec<RemoteCommandPayload>>,
+        fail_with: Option<String>,
+    }
+
+    impl MockExternalDispatcher {
+        fn ok() -> Self {
+            Self {
+                recorded: Mutex::new(Vec::new()),
+                fail_with: None,
+            }
+        }
+
+        fn failing(msg: &str) -> Self {
+            Self {
+                recorded: Mutex::new(Vec::new()),
+                fail_with: Some(msg.to_string()),
+            }
+        }
+    }
+
+    impl ExternalInputDispatcher for MockExternalDispatcher {
+        fn dispatch_external(&self, cmd: &RemoteCommandPayload) -> Result<(), String> {
+            self.recorded.lock().unwrap().push(cmd.clone());
+            if let Some(err) = &self.fail_with {
+                return Err(err.clone());
+            }
+            Ok(())
+        }
+    }
 
     #[test]
     fn pin_validation_and_url_builder() {
@@ -510,9 +1001,270 @@ mod tests {
     #[test]
     fn action_allowlist_rejects_unknown_commands() {
         assert!(is_allowed_remote_action("nav_up"));
+        assert!(is_allowed_remote_action("play_pause"));
+        assert!(is_allowed_remote_action("media_next"));
         assert!(is_allowed_remote_action("launch_app"));
         assert!(is_allowed_remote_action("volume_mute"));
         assert!(!is_allowed_remote_action("exec_shell"));
         assert!(!is_allowed_remote_action(""));
+    }
+
+    #[test]
+    fn map_action_to_xdotool_args_maps_navigation_media_and_safe_text() {
+        assert_eq!(
+            map_action_to_xdotool_args("nav_up", None).unwrap(),
+            vec!["key", "--clearmodifiers", "Up"]
+        );
+        assert_eq!(
+            map_action_to_xdotool_args("select", None).unwrap(),
+            vec!["key", "--clearmodifiers", "Return"]
+        );
+        assert_eq!(
+            map_action_to_xdotool_args("back", None).unwrap(),
+            vec!["key", "--clearmodifiers", "Escape"]
+        );
+        assert_eq!(
+            map_action_to_xdotool_args("play_pause", None).unwrap(),
+            vec!["key", "--clearmodifiers", "space"]
+        );
+
+        // Strips control characters and guards leading dashes with `--`
+        let text_args =
+            map_action_to_xdotool_args("type_text", Some("--evil\nsearch\x00query")).unwrap();
+        assert_eq!(
+            text_args,
+            vec!["type", "--clearmodifiers", "--delay", "12", "--", "--evilsearchquery"]
+        );
+
+        // Empty text is rejected cleanly
+        assert!(map_action_to_xdotool_args("type_text", Some("   \n\t")).is_err());
+        assert!(map_action_to_xdotool_args("home", None).is_err());
+    }
+
+    #[test]
+    fn dispatch_routes_to_external_when_launcher_unfocused_and_to_launcher_when_focused() {
+        let focused = AtomicBool::new(false);
+        let external = MockExternalDispatcher::ok();
+        let launcher_cmds = Mutex::new(Vec::<RemoteCommandPayload>::new());
+
+        // When HomeTV is NOT focused (e.g. YouTube TV is active), nav/media/text go to external app
+        let out1 = dispatch_remote_command(
+            RemoteCommandPayload {
+                action: "nav_right".to_string(),
+                value: None,
+            },
+            &|| focused.load(Ordering::SeqCst),
+            &external,
+            &|c| launcher_cmds.lock().unwrap().push(c),
+        );
+        assert_eq!(out1.ok, true);
+        assert_eq!(out1.target, RemoteDispatchTarget::External);
+        assert_eq!(external.recorded.lock().unwrap().len(), 1);
+        assert!(launcher_cmds.lock().unwrap().is_empty());
+
+        // Launcher-only actions (`home`, `open_control_center`) ALWAYS route to HomeTV even when unfocused
+        let out2 = dispatch_remote_command(
+            RemoteCommandPayload {
+                action: "home".to_string(),
+                value: None,
+            },
+            &|| focused.load(Ordering::SeqCst),
+            &external,
+            &|c| launcher_cmds.lock().unwrap().push(c),
+        );
+        assert_eq!(out2.ok, true);
+        assert_eq!(out2.target, RemoteDispatchTarget::Launcher);
+        assert_eq!(launcher_cmds.lock().unwrap().len(), 1);
+
+        // When HomeTV IS focused, nav commands route to HomeTV launcher
+        focused.store(true, Ordering::SeqCst);
+        let out3 = dispatch_remote_command(
+            RemoteCommandPayload {
+                action: "select".to_string(),
+                value: None,
+            },
+            &|| focused.load(Ordering::SeqCst),
+            &external,
+            &|c| launcher_cmds.lock().unwrap().push(c),
+        );
+        assert_eq!(out3.ok, true);
+        assert_eq!(out3.target, RemoteDispatchTarget::Launcher);
+        assert_eq!(launcher_cmds.lock().unwrap().len(), 2);
+        assert_eq!(external.recorded.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn dispatch_handles_missing_external_window_or_unavailable_xdotool_gracefully() {
+        let external = MockExternalDispatcher::failing("Nessuna finestra esterna attiva");
+        let out = dispatch_remote_command(
+            RemoteCommandPayload {
+                action: "play_pause".to_string(),
+                value: None,
+            },
+            &|| false,
+            &external,
+            &|_| {},
+        );
+        assert!(!out.ok);
+        assert_eq!(out.target, RemoteDispatchTarget::External);
+        assert!(out.error.as_deref().unwrap_or("").contains("finestra esterna"));
+    }
+
+    #[test]
+    fn http_api_command_dispatches_to_external_app_end_to_end() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let apps_path = PathBuf::from("/tmp/hometv_remote_test_apps.json");
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let external = MockExternalDispatcher::ok();
+            handle_http_connection(
+                &mut stream,
+                "1234",
+                &apps_path,
+                &|| false, // Simulate YouTube TV active (launcher unfocused)
+                &external,
+                &|_| {},
+            );
+            let count = external.recorded.lock().unwrap().len();
+            count
+        });
+
+        let mut client = TcpStream::connect(addr).unwrap();
+        let body = r#"{"action":"nav_down"}"#;
+        let req = format!(
+            "POST /api/command HTTP/1.1\r\nHost: 127.0.0.1\r\nX-HomeTV-Pin: 1234\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        client.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+
+        let forwarded_count = server.join().unwrap();
+        assert_eq!(forwarded_count, 1);
+        assert!(resp.contains("200 OK"));
+        assert!(resp.contains(r#""ok":true"#));
+        assert!(resp.contains(r#""target":"external""#));
+    }
+
+    #[test]
+    fn http_api_command_handles_split_tcp_segments_and_oversize_content_length() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let apps_path = PathBuf::from("/tmp/hometv_remote_test_split_apps.json");
+
+        let server = std::thread::spawn(move || {
+            let external = MockExternalDispatcher::ok();
+            {
+                let (mut stream1, _) = listener.accept().unwrap();
+                handle_http_connection(
+                    &mut stream1,
+                    "",
+                    &apps_path,
+                    &|| false,
+                    &external,
+                    &|_| {},
+                );
+            }
+            let count1 = external.recorded.lock().unwrap().len();
+
+            {
+                let (mut stream2, _) = listener.accept().unwrap();
+                handle_http_connection(
+                    &mut stream2,
+                    "",
+                    &apps_path,
+                    &|| false,
+                    &external,
+                    &|_| {},
+                );
+            }
+            count1
+        });
+
+        // Request 1: headers and body split across separate TCP writes
+        let mut client1 = TcpStream::connect(addr).unwrap();
+        let body = r#"{"action":"play_pause"}"#;
+        let headers = format!(
+            "POST /api/command HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        client1.write_all(headers.as_bytes()).unwrap();
+        client1.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(25));
+        // Also split body into two segments
+        client1.write_all(&body.as_bytes()[..10]).unwrap();
+        client1.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+        client1.write_all(&body.as_bytes()[10..]).unwrap();
+        client1.flush().unwrap();
+
+        let mut resp1 = String::new();
+        client1.read_to_string(&mut resp1).unwrap();
+        assert!(resp1.contains("200 OK"));
+        assert!(resp1.contains(r#""ok":true"#));
+
+        // Request 2: Content-Length > 16384 rejected with 413 Payload Too Large
+        let mut client2 = TcpStream::connect(addr).unwrap();
+        let req2 = "POST /api/command HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 20000\r\n\r\n";
+        client2.write_all(req2.as_bytes()).unwrap();
+        let mut resp2 = String::new();
+        client2.read_to_string(&mut resp2).unwrap();
+        assert!(resp2.contains("413 Payload Too Large"));
+
+        assert_eq!(server.join().unwrap(), 1);
+    }
+
+    #[test]
+    fn http_api_command_returns_503_and_422_for_external_dispatch_errors() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let apps_path = PathBuf::from("/tmp/hometv_remote_test_err_apps.json");
+
+        let server = std::thread::spawn(move || {
+            // 1. Missing xdotool / X11 -> 503
+            {
+                let (mut s1, _) = listener.accept().unwrap();
+                let d503 = MockExternalDispatcher::failing(
+                    "Installa 'xdotool' su Debian per controllare le app esterne.",
+                );
+                handle_http_connection(&mut s1, "", &apps_path, &|| false, &d503, &|_| {});
+            }
+
+            // 2. No active external window -> 422
+            {
+                let (mut s2, _) = listener.accept().unwrap();
+                let d422 = MockExternalDispatcher::failing(
+                    "Nessuna finestra esterna attiva rilevata su DISPLAY (riapri YouTube o premi Home).",
+                );
+                handle_http_connection(&mut s2, "", &apps_path, &|| false, &d422, &|_| {});
+            }
+        });
+
+        let mut c1 = TcpStream::connect(addr).unwrap();
+        let body = r#"{"action":"select"}"#;
+        let req = format!(
+            "POST /api/command HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        c1.write_all(req.as_bytes()).unwrap();
+        let mut r1 = String::new();
+        c1.read_to_string(&mut r1).unwrap();
+        assert!(r1.contains("503 Service Unavailable"));
+        assert!(r1.contains(r#""ok":false"#));
+        assert!(r1.contains("xdotool"));
+
+        let mut c2 = TcpStream::connect(addr).unwrap();
+        c2.write_all(req.as_bytes()).unwrap();
+        let mut r2 = String::new();
+        c2.read_to_string(&mut r2).unwrap();
+        assert!(r2.contains("422 Unprocessable Entity"));
+        assert!(r2.contains(r#""ok":false"#));
+        assert!(r2.contains("finestra esterna"));
+
+        server.join().unwrap();
     }
 }

@@ -132,6 +132,8 @@ pub struct AppState {
     pub remote_manager: RemoteServerManager,
     pub running_apps: Arc<RunningAppRegistry>,
     pub allow_exit: AtomicBool,
+    pub launcher_focused: Arc<AtomicBool>,
+    pub last_external_window: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -155,6 +157,8 @@ impl AppState {
             remote_manager: RemoteServerManager::new(),
             running_apps: Arc::new(RunningAppRegistry::new()),
             allow_exit: AtomicBool::new(false),
+            launcher_focused: Arc::new(AtomicBool::new(false)),
+            last_external_window: Mutex::new(None),
         }
     }
 
@@ -238,9 +242,30 @@ pub fn find_in_path(binary: &str) -> Option<PathBuf> {
 /// Builds a `std::process::Command` with AppImage library-injection variables removed
 /// (`LD_LIBRARY_PATH`, `LD_PRELOAD`) so host system binaries on Linux/Debian (e.g. `curl`,
 /// `chromium`, `pactl`, `systemctl`, `openbox`) link cleanly against system libraries.
+/// On Linux, also defaults `DISPLAY=:0` and `XAUTHORITY=$HOME/.Xauthority` when unset.
 pub fn system_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     let mut cmd = std::process::Command::new(program);
     cmd.env_remove("LD_LIBRARY_PATH").env_remove("LD_PRELOAD");
+    #[cfg(target_os = "linux")]
+    {
+        if env::var_os("DISPLAY")
+            .filter(|v| !v.is_empty())
+            .is_none()
+        {
+            cmd.env("DISPLAY", ":0");
+        }
+        if env::var_os("XAUTHORITY")
+            .filter(|v| !v.is_empty())
+            .is_none()
+        {
+            if let Some(home) = env::var_os("HOME") {
+                let xauth = PathBuf::from(home).join(".Xauthority");
+                if xauth.is_file() {
+                    cmd.env("XAUTHORITY", xauth);
+                }
+            }
+        }
+    }
     cmd
 }
 

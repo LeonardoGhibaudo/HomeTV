@@ -45,24 +45,24 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
     const entranceClass = animationsEnabled ? "animate-topshelf-in" : "";
     const titleShadowClass = reducedEffects
       ? ""
-      : "drop-shadow-[0_6px_26px_rgba(0,0,0,0.58)]";
+      : "drop-shadow-[0_4px_18px_rgba(0,0,0,0.52)]";
     const descShadowClass = reducedEffects
       ? ""
-      : "drop-shadow-[0_2px_12px_rgba(0,0,0,0.62)]";
+      : "drop-shadow-[0_2px_10px_rgba(0,0,0,0.55)]";
 
     if (isAddTileFocused || !selectedApp) {
       return (
         <section
           aria-label="Top Shelf"
-          className="relative z-20 flex items-end px-6 sm:px-8 lg:px-14 pt-3 pb-4 h-[164px] sm:h-[188px] lg:h-[222px] xl:h-[244px] shrink-0"
+          className="relative z-20 flex flex-col justify-end items-start px-6 sm:px-8 lg:px-14 pt-3 pb-4 min-h-[10rem] lg:min-h-[12.5rem] shrink-0"
         >
           <div key="add-tile-shelf" className={`max-w-xl ${entranceClass}`}>
-            <div className="liquid-glass-pill inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-medium tracking-wider uppercase text-white/95 mb-2 lg:mb-3">
+            <div className="liquid-glass-pill inline-flex items-center gap-2 px-3 py-1 rounded-full text-[0.6875rem] font-medium tracking-wider uppercase text-white/95 mb-2 lg:mb-2.5">
               <span className="w-1.5 h-1.5 rounded-full bg-sky-300" />
               <span>Catalogo &amp; Store</span>
             </div>
             <h1
-              className={`font-display text-3xl sm:text-4xl lg:text-[3.1rem] font-semibold tracking-[-0.03em] leading-[1.06] text-white ${titleShadowClass}`}
+              className={`font-display text-2xl sm:text-3xl lg:text-[2.75rem] xl:text-[3rem] font-semibold tracking-[-0.03em] leading-[1.1] pb-0.5 text-white ${titleShadowClass}`}
             >
               Aggiungi App
             </h1>
@@ -84,8 +84,8 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
                 type="button"
                 onFocus={() => onFocusZone?.()}
                 onClick={onOpenAddModal}
-                className={`tv-pill-btn tv-active-light px-5 lg:px-6 py-2 lg:py-2.5 rounded-full font-semibold text-xs sm:text-sm tracking-tight cursor-pointer ${
-                  reducedEffects ? "" : "shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+                className={`tv-pill-btn tv-active-light px-5 lg:px-6 py-2 lg:py-2.5 rounded-full font-semibold text-xs sm:text-sm tracking-tight cursor-pointer whitespace-nowrap shrink-0 ${
+                  reducedEffects ? "" : "shadow-[0_8px_22px_rgba(0,0,0,0.42)]"
                 } ${isZoneFocused ? "tv-pill-focused" : ""}`}
               >
                 Apri Store &amp; Aggiungi
@@ -121,18 +121,18 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
     return (
       <section
         aria-label="Top Shelf"
-        className={`relative z-20 flex items-end px-6 sm:px-8 lg:px-14 pt-3 pb-4 shrink-0 ${
+        className={`relative z-20 flex flex-col justify-end items-start px-6 sm:px-8 lg:px-14 pt-3 pb-4 shrink-0 ${
           jellyfinItems.length > 0
-            ? "min-h-[210px] lg:min-h-[260px]"
-            : "h-[164px] sm:h-[188px] lg:h-[222px] xl:h-[244px]"
+            ? "min-h-[13rem] lg:min-h-[16rem]"
+            : "min-h-[10rem] lg:min-h-[12.5rem]"
         }`}
       >
         <div
           key={selectedApp.id}
-          className={`${jellyfinItems.length > 0 ? "w-full max-w-4xl" : "max-w-2xl"} ${entranceClass}`}
+          className={`max-w-2xl ${entranceClass}`}
         >
-          <div className="flex flex-wrap items-center gap-2 mb-2 lg:mb-3">
-            <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium tracking-wider uppercase text-white">
+          <div className="flex flex-wrap items-center gap-2 mb-2 lg:mb-2.5">
+            <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[0.6875rem] font-medium tracking-wider uppercase text-white whitespace-nowrap shrink-0">
               <span
                 className="w-1.5 h-1.5 rounded-full"
                 style={{
@@ -148,13 +148,13 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
             </span>
 
             {selectedApp.category && (
-              <span className="liquid-glass-pill inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium text-white/90">
+              <span className="liquid-glass-pill inline-flex items-center px-2.5 py-1 rounded-full text-[0.6875rem] font-medium text-white/90 whitespace-nowrap shrink-0">
                 {selectedApp.category}
               </span>
             )}
 
             {isCasaosApp && casaosOnline !== undefined && (
-              <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium text-white/95">
+              <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[0.6875rem] font-medium text-white/95 whitespace-nowrap shrink-0">
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
                     casaosOnline ? "bg-emerald-400" : "bg-amber-300"
@@ -165,18 +165,18 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
             )}
 
             {selectedApp.user_agent && (
-              <span className="liquid-glass-pill inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium text-white/90">
+              <span className="liquid-glass-pill inline-flex items-center px-2.5 py-1 rounded-full text-[0.6875rem] font-medium text-white/90 whitespace-nowrap shrink-0">
                 Smart TV UA
               </span>
             )}
 
-            <span className="hidden sm:inline text-xs text-white/65 truncate max-w-[280px] font-mono">
+            <span className="hidden sm:inline text-xs text-white/65 truncate max-w-[16rem] font-mono">
               {selectedApp.target}
             </span>
           </div>
 
           <h1
-            className={`font-display text-3xl sm:text-4xl lg:text-[3.2rem] font-semibold tracking-[-0.03em] leading-[1.04] text-white truncate ${titleShadowClass}`}
+            className={`font-display text-2xl sm:text-3xl lg:text-[2.75rem] xl:text-[3rem] font-semibold tracking-[-0.03em] leading-[1.1] pb-0.5 text-white truncate ${titleShadowClass}`}
           >
             {selectedApp.name}
           </h1>
@@ -192,8 +192,8 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
               type="button"
               onFocus={() => onFocusZone?.()}
               onClick={onLaunchSelected}
-              className={`tv-pill-btn tv-active-light inline-flex items-center gap-2 px-5 lg:px-6 py-2 lg:py-2.5 rounded-full font-semibold text-xs sm:text-sm tracking-tight cursor-pointer ${
-                reducedEffects ? "" : "shadow-[0_12px_30px_rgba(0,0,0,0.45)]"
+              className={`tv-pill-btn tv-active-light inline-flex items-center gap-2 px-5 lg:px-6 py-2 lg:py-2.5 rounded-full font-semibold text-xs sm:text-sm tracking-tight cursor-pointer whitespace-nowrap shrink-0 ${
+                reducedEffects ? "" : "shadow-[0_8px_22px_rgba(0,0,0,0.42)]"
               } ${isZoneFocused ? "tv-pill-focused" : ""}`}
             >
               <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
@@ -206,7 +206,7 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
               <button
                 type="button"
                 onClick={onOpenCasaos}
-                className="tv-pill-btn liquid-glass-pill inline-flex items-center gap-2 px-4 lg:px-5 py-2 lg:py-2.5 rounded-full font-medium text-xs sm:text-sm text-white/95 hover:text-white cursor-pointer"
+                className="tv-pill-btn liquid-glass-pill inline-flex items-center gap-2 px-4 lg:px-5 py-2 lg:py-2.5 rounded-full font-medium text-xs sm:text-sm text-white/95 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
               >
                 <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5">
                   <rect
@@ -240,59 +240,62 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
                 : "Invio / Gamepad A: Avvia · Canc: Rimuovi"}
             </span>
           </div>
-
-          {/* Dynamic Apple TV Jellyfin Shelf */}
-          {jellyfinItems.length > 0 && (
-            <div className="mt-3.5 pt-3 border-t border-white/12">
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-sky-200/90">
-                  {jellyfinShelf && jellyfinShelf.resume_items.length > 0
-                    ? "Continua a guardare · Jellyfin"
-                    : "Aggiunti di recente · Jellyfin"}
-                </span>
-              </div>
-              <div className="flex items-stretch gap-3 overflow-x-auto tv-scroll pb-1.5 pr-4">
-                {jellyfinItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onLaunchJellyfinItem?.(item)}
-                    className="tv-pill-btn group relative w-40 sm:w-44 aspect-video rounded-2xl overflow-hidden border border-white/20 hover:border-white/80 text-left shrink-0 cursor-pointer bg-black/55"
-                  >
-                    <img
-                      src={item.image_url}
-                      alt={item.title}
-                      loading="lazy"
-                      className="absolute inset-0 w-full h-full object-cover"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
-                    <div className="relative z-10 h-full flex flex-col justify-end p-2.5">
-                      <div className="text-xs font-semibold text-white truncate">
-                        {item.title}
-                      </div>
-                      <div className="text-[10px] text-white/75 truncate">
-                        {item.subtitle}
-                      </div>
-                      {item.progress_percent > 0 && (
-                        <div className="mt-1.5 h-1 rounded-full bg-white/25 overflow-hidden">
-                          <div
-                            className="h-full w-full rounded-full bg-sky-400 origin-left"
-                            style={{
-                              transform: `scaleX(${Math.max(
-                                0.04,
-                                item.progress_percent / 100
-                              )})`,
-                            }}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
+
+        {/* Dynamic Apple TV Jellyfin Shelf */}
+        {jellyfinItems.length > 0 && (
+          <div
+            key={`${selectedApp.id}-jf`}
+            className={`mt-3.5 pt-3 border-t border-white/12 w-full max-w-4xl ${entranceClass}`}
+          >
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="text-[0.625rem] font-semibold uppercase tracking-[0.2em] text-sky-200/90">
+                {jellyfinShelf && jellyfinShelf.resume_items.length > 0
+                  ? "Continua a guardare · Jellyfin"
+                  : "Aggiunti di recente · Jellyfin"}
+              </span>
+            </div>
+            <div className="flex items-stretch gap-3 overflow-x-auto tv-scroll pb-1.5 pr-4">
+              {jellyfinItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onLaunchJellyfinItem?.(item)}
+                  className="tv-pill-btn group relative w-36 sm:w-40 lg:w-44 aspect-video rounded-2xl overflow-hidden border border-white/20 hover:border-white/80 text-left shrink-0 cursor-pointer bg-black/55"
+                >
+                  <img
+                    src={item.image_url}
+                    alt={item.title}
+                    loading="lazy"
+                    className="absolute inset-0 w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
+                  <div className="relative z-10 h-full flex flex-col justify-end p-2.5">
+                    <div className="text-xs font-semibold text-white truncate">
+                      {item.title}
+                    </div>
+                    <div className="text-[0.625rem] text-white/75 truncate">
+                      {item.subtitle}
+                    </div>
+                    {item.progress_percent > 0 && (
+                      <div className="mt-1.5 h-1 rounded-full bg-white/25 overflow-hidden">
+                        <div
+                          className="h-full w-full rounded-full bg-sky-400 origin-left"
+                          style={{
+                            transform: `scaleX(${Math.max(
+                              0.04,
+                              item.progress_percent / 100
+                            )})`,
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
     );
   }

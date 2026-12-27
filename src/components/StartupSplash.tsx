@@ -156,7 +156,7 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
             className="pointer-events-none absolute inset-0 animate-gemini-edge"
             style={{
               boxShadow:
-                "inset 0 0 90px 10px rgba(66, 133, 244, 0.32), inset 0 0 180px 24px rgba(155, 114, 203, 0.22), inset 0 0 260px 10px rgba(36, 193, 224, 0.14)",
+                "inset 0 0 48px 6px rgba(66, 133, 244, 0.28), inset 0 0 110px 14px rgba(155, 114, 203, 0.2)",
             }}
             aria-hidden="true"
           />
@@ -165,7 +165,7 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
         {/* Iridescent Gemini Intelligence orbiting prism aurora (suppressed in reducedEffects) */}
         {!reducedEffects && (
           <div
-            className="tv-ambient-bloom pointer-events-none absolute w-[44rem] h-[44rem] rounded-full animate-gemini-orbit"
+            className="tv-ambient-bloom pointer-events-none absolute w-[min(44rem,85vmin)] h-[min(44rem,85vmin)] rounded-full animate-gemini-orbit"
             style={{
               background: isGemini
                 ? "conic-gradient(from 40deg, rgba(66,133,244,0.34), rgba(36,193,224,0.32), rgba(155,114,203,0.34), rgba(217,101,112,0.28), rgba(66,133,244,0.34))"
@@ -181,20 +181,20 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
 
         {/* Center tvOS Liquid Glass emblem + Gemini spark */}
         <div className="relative z-10 flex flex-col items-center text-center px-6">
-          <div className="animate-splash-ring relative mb-7">
+          <div className="animate-splash-ring relative mb-6 sm:mb-7">
             {/* Soft iridescent halo directly behind the glass tile (suppressed via .splash-halo + prop in reducedEffects) */}
             {isGemini && !reducedEffects && (
               <div
-                className="splash-halo pointer-events-none absolute -inset-4 rounded-[38px] opacity-70"
+                className="splash-halo pointer-events-none absolute -inset-3 rounded-[34px] opacity-65"
                 style={{
                   background:
-                    "linear-gradient(135deg, rgba(66,133,244,0.55), rgba(36,193,224,0.42), rgba(155,114,203,0.52), rgba(217,101,112,0.42))",
+                    "linear-gradient(135deg, rgba(66,133,244,0.52), rgba(36,193,224,0.4), rgba(155,114,203,0.48), rgba(217,101,112,0.4))",
                 }}
                 aria-hidden="true"
               />
             )}
 
-            <div className="relative w-28 h-28 rounded-[32px] liquid-glass-pill flex items-center justify-center overflow-hidden">
+            <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-[28px] sm:rounded-[32px] liquid-glass-pill flex items-center justify-center overflow-hidden">
               {/* Specular diagonal refraction sweep */}
               {!reducedEffects && !reducedMotion && (
                 <div
@@ -206,10 +206,10 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
               <svg
                 viewBox="0 0 64 64"
                 fill="none"
-                className={`relative z-10 w-14 h-14 text-white ${
+                className={`relative z-10 w-12 h-12 sm:w-14 sm:h-14 text-white ${
                   reducedEffects
                     ? ""
-                    : "drop-shadow-[0_6px_18px_rgba(0,0,0,0.4)]"
+                    : "drop-shadow-[0_4px_12px_rgba(0,0,0,0.38)]"
                 }`}
                 aria-hidden="true"
               >
@@ -271,10 +271,10 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
 
           <div className="animate-splash-word flex flex-col items-center">
             <h1
-              className={`font-display text-5xl sm:text-6xl font-semibold tracking-[-0.035em] text-white ${
+              className={`font-display text-[clamp(2.5rem,5vw,3.75rem)] font-semibold tracking-[-0.035em] text-white ${
                 reducedEffects
                   ? ""
-                  : "drop-shadow-[0_6px_28px_rgba(0,0,0,0.55)]"
+                  : "drop-shadow-[0_4px_18px_rgba(0,0,0,0.48)]"
               }`}
             >
               HomeTV

@@ -237,24 +237,28 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
           aria-modal="true"
           aria-label="Centro di Controllo"
           onClick={(e) => e.stopPropagation()}
-          className="liquid-glass-modal w-[390px] sm:w-[430px] max-w-[92vw] h-full rounded-l-[28px] border-r-0 p-5 sm:p-6 flex flex-col overflow-hidden animate-drawer-in outline-none"
+          className="liquid-glass-modal w-[26rem] sm:w-[28rem] max-w-[92vw] h-full rounded-l-[28px] border-r-0 p-5 sm:p-6 flex flex-col overflow-hidden animate-drawer-in outline-none"
         >
-          <div className="flex-1 overflow-y-auto tv-scroll tv-scrollport-pad px-2.5 -mx-2.5 py-1.5 flex flex-col gap-5">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden tv-scroll tv-scrollport-pad px-2.5 -mx-2.5 py-1.5 flex flex-col gap-5">
             {/* Header: Clock, Hostname/OS Badge, Close */}
             <div className="flex items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <time className="font-display text-3xl font-semibold tabular-nums tracking-tight text-white">
                     {formatClock(now, settings.clock_24h)}
                   </time>
-                  <span className="liquid-glass-pill px-2.5 py-0.5 rounded-full text-[11px] font-medium text-white/85">
+                  <span className="liquid-glass-pill px-2.5 py-0.5 rounded-full text-[11px] font-medium text-white/85 max-w-full truncate">
                     {insights?.hostname || "HomeTV"} · {insights?.os || "linux"}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-white/55">
-                  Centro di Controllo · Uptime{" "}
-                  {insights ? formatUptime(insights.uptime_secs) : "—"}
-                  {lanInfo?.ip ? ` · ${lanInfo.ip}` : ""}
+                <p className="mt-1 text-xs text-white/55 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
+                  <span>
+                    Centro di Controllo · Uptime{" "}
+                    {insights ? formatUptime(insights.uptime_secs) : "—"}
+                  </span>
+                  {lanInfo?.ip && (
+                    <span className="whitespace-nowrap">· {lanInfo.ip}</span>
+                  )}
                 </p>
               </div>
 
@@ -265,7 +269,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                     data-nav-item=""
                     aria-label="Torna alla Home"
                     onClick={onReturnHome}
-                    className="tv-pill-btn liquid-glass-pill px-2.5 py-1.5 rounded-full text-xs font-semibold text-sky-200 border-sky-400/35 hover:text-white cursor-pointer"
+                    className="tv-pill-btn liquid-glass-pill px-2.5 py-1.5 rounded-full text-xs font-semibold text-sky-200 border-sky-400/35 hover:text-white cursor-pointer whitespace-nowrap"
                   >
                     ⌂ Home
                   </button>
@@ -275,7 +279,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                   data-nav-item=""
                   aria-label="Chiudi Centro di Controllo"
                   onClick={onClose}
-                  className="tv-pill-btn liquid-glass-pill px-3 py-1.5 rounded-full text-xs font-medium text-white/85 hover:text-white cursor-pointer"
+                  className="tv-pill-btn liquid-glass-pill px-3 py-1.5 rounded-full text-xs font-medium text-white/85 hover:text-white cursor-pointer whitespace-nowrap"
                 >
                   Esc
                 </button>
@@ -285,10 +289,10 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
             {/* Active Running App Banner (Global Overlay Return-to-App) */}
             {runningApps.length > 0 && onFocusRunningApp && (
               <div className="rounded-2xl bg-emerald-500/12 border border-emerald-400/35 p-3 flex items-center justify-between gap-2.5">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-200">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    App attiva · Controllo Globale
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-200 truncate">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                    <span className="truncate">App attiva · Controllo Globale</span>
                   </div>
                   <div className="text-sm font-semibold text-white truncate mt-0.5">
                     {runningApps[0].name}
@@ -298,7 +302,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                   type="button"
                   data-nav-item=""
                   onClick={() => onFocusRunningApp(runningApps[0])}
-                  className="tv-pill-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-300/45 text-emerald-50 cursor-pointer shrink-0"
+                  className="tv-pill-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-300/45 text-emerald-50 cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   Riprendi
                 </button>
@@ -371,9 +375,9 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                       onRefreshInsights();
                     }
                   }}
-                  className="tv-pill-btn col-span-2 flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-sky-500/12 hover:bg-sky-500/18 border border-sky-300/25 text-left cursor-pointer"
+                  className="tv-pill-btn col-span-2 flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap p-3.5 rounded-2xl bg-sky-500/12 hover:bg-sky-500/18 border border-sky-300/25 text-left cursor-pointer"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     <span className="w-9 h-9 rounded-xl bg-sky-400/20 border border-sky-300/35 flex items-center justify-center text-sky-200 shrink-0">
                       <svg viewBox="0 0 20 20" fill="none" className="w-4.5 h-4.5">
                         <rect
@@ -398,8 +402,8 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                         <circle cx="6" cy="14" r="0.9" fill="currentColor" />
                       </svg>
                     </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-semibold text-white">
                           Server CasaOS
                         </span>
@@ -424,7 +428,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                       </div>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-white/12 text-[11px] font-medium text-white shrink-0">
+                  <span className="px-2.5 py-1 rounded-full bg-white/12 text-[11px] font-medium text-white shrink-0 whitespace-nowrap">
                     Gestisci →
                   </span>
                 </button>
@@ -434,7 +438,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                   type="button"
                   data-nav-item=""
                   onClick={handleToggleFs}
-                  className="tv-pill-btn flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
+                  className="tv-pill-btn min-w-0 w-full flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
                 >
                   <div className="flex items-center justify-between w-full">
                     <span className="w-8 h-8 rounded-xl bg-sky-400/20 border border-sky-300/30 flex items-center justify-center text-sky-200">
@@ -454,11 +458,11 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                       }`}
                     />
                   </div>
-                  <div>
-                    <div className="text-sm font-medium text-white">
+                  <div className="min-w-0 w-full">
+                    <div className="text-sm font-medium text-white leading-snug">
                       Schermo intero
                     </div>
-                    <div className="text-[11px] text-white/55">
+                    <div className="text-[11px] text-white/55 truncate">
                       {isFullscreen ? "Attivo (F11)" : "Finestra"}
                     </div>
                   </div>
@@ -469,7 +473,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                   type="button"
                   data-nav-item=""
                   onClick={onOpenScreenSaver}
-                  className="tv-pill-btn flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
+                  className="tv-pill-btn min-w-0 w-full flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
                 >
                   <span className="w-8 h-8 rounded-xl bg-indigo-400/20 border border-indigo-300/30 flex items-center justify-center text-indigo-200">
                     <svg viewBox="0 0 20 20" fill="none" className="w-4 h-4">
@@ -481,11 +485,11 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                       />
                     </svg>
                   </span>
-                  <div>
-                    <div className="text-sm font-medium text-white">
+                  <div className="min-w-0 w-full">
+                    <div className="text-sm font-medium text-white leading-snug">
                       Salvaschermo
                     </div>
-                    <div className="text-[11px] text-white/55">
+                    <div className="text-[11px] text-white/55 truncate">
                       Aerial &amp; Live HUD
                     </div>
                   </div>
@@ -496,7 +500,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                   type="button"
                   data-nav-item=""
                   onClick={onOpenSwitcher}
-                  className="tv-pill-btn flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
+                  className="tv-pill-btn min-w-0 w-full flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
                 >
                   <span className="w-8 h-8 rounded-xl bg-cyan-400/20 border border-cyan-300/30 flex items-center justify-center text-cyan-200">
                     <svg viewBox="0 0 20 20" fill="none" className="w-4 h-4">
@@ -515,11 +519,11 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                       />
                     </svg>
                   </span>
-                  <div>
-                    <div className="text-sm font-medium text-white">
+                  <div className="min-w-0 w-full">
+                    <div className="text-sm font-medium text-white leading-snug">
                       Cerca / Switcher
                     </div>
-                    <div className="text-[11px] text-white/55">
+                    <div className="text-[11px] text-white/55 truncate">
                       Recenti &amp; Catalogo
                     </div>
                   </div>
@@ -530,7 +534,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                   type="button"
                   data-nav-item=""
                   onClick={onOpenSettings}
-                  className="tv-pill-btn flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
+                  className="tv-pill-btn min-w-0 w-full flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
                 >
                   <span className="w-8 h-8 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center text-white">
                     <svg viewBox="0 0 20 20" fill="none" className="w-4 h-4">
@@ -549,11 +553,11 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                       />
                     </svg>
                   </span>
-                  <div>
-                    <div className="text-sm font-medium text-white">
+                  <div className="min-w-0 w-full">
+                    <div className="text-sm font-medium text-white leading-snug">
                       Impostazioni
                     </div>
-                    <div className="text-[11px] text-white/55">
+                    <div className="text-[11px] text-white/55 truncate">
                       Sfondo, Glass &amp; TV
                     </div>
                   </div>
@@ -564,7 +568,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                   type="button"
                   data-nav-item=""
                   onClick={handleCycleGlass}
-                  className="tv-pill-btn flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
+                  className="tv-pill-btn min-w-0 w-full flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
                 >
                   <span className="w-8 h-8 rounded-xl bg-violet-400/20 border border-violet-300/30 flex items-center justify-center text-violet-200">
                     <svg viewBox="0 0 20 20" fill="none" className="w-4 h-4">
@@ -585,11 +589,11 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                       />
                     </svg>
                   </span>
-                  <div>
-                    <div className="text-sm font-medium text-white">
+                  <div className="min-w-0 w-full">
+                    <div className="text-sm font-medium text-white leading-snug">
                       Qualità Glass
                     </div>
-                    <div className="text-[11px] text-sky-200 font-medium">
+                    <div className="text-[11px] text-sky-200 font-medium truncate">
                       {glassLabel(settings.glass_quality)}
                     </div>
                   </div>
@@ -600,7 +604,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                   type="button"
                   data-nav-item=""
                   onClick={onRefreshInsights}
-                  className="tv-pill-btn flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
+                  className="tv-pill-btn min-w-0 w-full flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-left cursor-pointer"
                 >
                   <span className="w-8 h-8 rounded-xl bg-emerald-400/20 border border-emerald-300/30 flex items-center justify-center text-emerald-200">
                     <svg
@@ -619,11 +623,11 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                       />
                     </svg>
                   </span>
-                  <div>
-                    <div className="text-sm font-medium text-white">
+                  <div className="min-w-0 w-full">
+                    <div className="text-sm font-medium text-white leading-snug">
                       Aggiorna CasaOS
                     </div>
-                    <div className="text-[11px] text-white/55">
+                    <div className="text-[11px] text-white/55 truncate">
                       {insightsLoading ? "Aggiornamento..." : "Rileva servizi"}
                     </div>
                   </div>
@@ -649,13 +653,13 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
                   data-nav-item=""
                   aria-label="Muto"
                   onClick={() => void handleMuteToggle()}
-                  className={`tv-pill-btn px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                  className={`tv-pill-btn px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap ${
                     audio?.muted
                       ? "bg-rose-500/30 border border-rose-300/45 text-rose-100"
                       : "bg-white/10 border border-white/15 text-white"
@@ -668,7 +672,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                   data-nav-item=""
                   aria-label="Abbassa volume"
                   onClick={() => void handleVolumeStep(-5)}
-                  className="tv-pill-btn w-8 h-8 rounded-xl bg-white/10 border border-white/15 text-sm font-bold text-white cursor-pointer"
+                  className="tv-pill-btn w-8 h-8 rounded-xl bg-white/10 border border-white/15 text-sm font-bold text-white cursor-pointer shrink-0"
                 >
                   −
                 </button>
@@ -695,14 +699,14 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                       Number((e.target as HTMLInputElement).value)
                     ).then(setAudio).catch(() => {})
                   }
-                  className="flex-1 accent-sky-400 cursor-pointer"
+                  className="flex-1 min-w-0 w-full accent-sky-400 cursor-pointer"
                 />
                 <button
                   type="button"
                   data-nav-item=""
                   aria-label="Alza volume"
                   onClick={() => void handleVolumeStep(5)}
-                  className="tv-pill-btn w-8 h-8 rounded-xl bg-white/10 border border-white/15 text-sm font-bold text-white cursor-pointer"
+                  className="tv-pill-btn w-8 h-8 rounded-xl bg-white/10 border border-white/15 text-sm font-bold text-white cursor-pointer shrink-0"
                 >
                   +
                 </button>
@@ -716,7 +720,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                       type="button"
                       data-nav-item=""
                       onClick={() => void handleSinkChange(sink.name)}
-                      className={`tv-pill-btn px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer border ${
+                      className={`tv-pill-btn max-w-full truncate text-left px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer border ${
                         sink.is_default
                           ? "tv-active-light border-white"
                           : "bg-white/8 border-white/15 text-white/80 hover:text-white"
@@ -734,16 +738,16 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
               aria-label="Telecomando Smartphone"
               className="rounded-2xl bg-white/[0.05] border border-white/12 p-4 space-y-3"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="min-w-0 flex-1">
                   <div className="text-[11px] font-medium uppercase tracking-[0.18em] text-white/55">
                     Telecomando Smartphone
                   </div>
-                  <div className="text-[11px] font-mono text-white/60 mt-0.5 truncate max-w-[210px]">
+                  <div className="text-[11px] font-mono text-white/60 mt-0.5 truncate max-w-full">
                     {settings.remote_enabled ? remoteUrl : "Disattivato"}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     data-nav-item=""
@@ -753,7 +757,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                         remote_enabled: !settings.remote_enabled,
                       })
                     }
-                    className={`tv-pill-btn px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                    className={`tv-pill-btn px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
                       settings.remote_enabled
                         ? "tv-active-light"
                         : "bg-white/10 text-white/80 border border-white/15"
@@ -766,7 +770,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                       type="button"
                       data-nav-item=""
                       onClick={() => setShowRemoteQr((v) => !v)}
-                      className="tv-pill-btn px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-medium text-white cursor-pointer"
+                      className="tv-pill-btn px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-medium text-white cursor-pointer whitespace-nowrap"
                     >
                       {showRemoteQr ? "Nascondi QR" : "QR"}
                     </button>
@@ -905,7 +909,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
 
               {/* CPU Metric */}
               <div>
-                <div className="flex items-center justify-between text-xs mb-1.5 gap-2">
+                <div className="flex items-center justify-between text-xs mb-1.5 gap-2 flex-wrap">
                   <span className="text-white/75">
                     CPU{" "}
                     {insights
@@ -921,7 +925,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                 </div>
                 <div className="h-2 rounded-full bg-white/10 overflow-hidden">
                   <div
-                    className="h-full w-full rounded-full bg-gradient-to-r from-sky-400 to-cyan-300 origin-left transition-transform duration-300 will-change-transform"
+                    className="h-full w-full rounded-full bg-gradient-to-r from-sky-400 to-cyan-300 origin-left transition-transform duration-300"
                     style={{
                       transform: `scaleX(${Math.max(0.02, cpuPercent / 100)})`,
                     }}
@@ -931,7 +935,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
 
               {/* RAM Metric */}
               <div>
-                <div className="flex items-center justify-between text-xs mb-1.5">
+                <div className="flex items-center justify-between text-xs mb-1.5 gap-2 flex-wrap">
                   <span className="text-white/75">Memoria RAM</span>
                   <span className="font-mono font-semibold tabular-nums text-white">
                     {insights
@@ -941,7 +945,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                 </div>
                 <div className="h-2 rounded-full bg-white/10 overflow-hidden">
                   <div
-                    className="h-full w-full rounded-full bg-gradient-to-r from-violet-400 to-sky-400 origin-left transition-transform duration-300 will-change-transform"
+                    className="h-full w-full rounded-full bg-gradient-to-r from-violet-400 to-sky-400 origin-left transition-transform duration-300"
                     style={{
                       transform: `scaleX(${Math.max(0.02, ramPercent / 100)})`,
                     }}

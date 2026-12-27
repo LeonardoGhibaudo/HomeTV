@@ -8,6 +8,7 @@ interface StatusBarProps {
   clock24h: boolean;
   activeZone: FocusZone;
   topbarIndex: number;
+  effectiveCssWidth?: number;
   onOpenSearch: () => void;
   onOpenCasaos?: () => void;
   onOpenStore: () => void;
@@ -38,6 +39,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
     clock24h,
     activeZone,
     topbarIndex,
+    effectiveCssWidth,
     onOpenSearch,
     onOpenCasaos,
     onOpenStore,
@@ -52,21 +54,15 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
     onOpenUpdate,
   }) => {
     const [now, setNow] = useState<Date>(() => new Date());
-    const [viewportWidth, setViewportWidth] = useState<number>(() =>
-      typeof window !== "undefined" ? window.innerWidth : 1280
-    );
-
-    useEffect(() => {
-      const onResize = () => setViewportWidth(window.innerWidth);
-      window.addEventListener("resize", onResize);
-      return () => window.removeEventListener("resize", onResize);
-    }, []);
+    const cssWidth =
+      effectiveCssWidth ??
+      (typeof window !== "undefined" ? window.innerWidth : 1280);
 
     const effectiveCompactClock =
       showClock === undefined
         ? showCompactClock
         : showClock &&
-          (showCompactClock || showTopShelf === false || viewportWidth < 1024);
+          (showCompactClock || showTopShelf === false || cssWidth < 1024);
 
     useEffect(() => {
       if (!effectiveCompactClock) return;
@@ -81,22 +77,24 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
       activeZone === "topbar" && topbarIndex === idx;
 
     const pillClass = (idx: number) =>
-      `liquid-glass-pill tv-pill-btn inline-flex items-center gap-1.5 px-3 lg:px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 ${
+      `liquid-glass-pill tv-pill-btn inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 ${
         isFocused(idx)
           ? "tv-pill-focused tv-active-light"
           : "text-white/95 hover:text-white"
       }`;
 
     return (
-      <header className="relative z-20 flex items-start sm:items-center justify-between gap-3 px-6 sm:px-8 lg:px-14 pt-5 pb-1">
+      <header className="relative z-20 flex flex-wrap items-center justify-between gap-2 lg:gap-3 px-6 sm:px-8 lg:px-14 pt-4 lg:pt-5 pb-1">
         {/* Left: Apple tvOS Status Capsule + 6 Interactive Navigation Pills (py-3 -my-2 px-3 -mx-3 prevents focus glow clipping) */}
         <div
           role="toolbar"
           aria-label="Barra di stato e azioni"
-          className="flex items-center flex-wrap gap-2 lg:gap-2.5 min-w-0 py-3 -my-2 px-3 -mx-3"
+          className={`flex items-center ${
+            cssWidth >= 1360 ? "flex-nowrap" : "flex-wrap"
+          } gap-1.5 lg:gap-2 min-w-0 py-3 -my-2 px-3 -mx-3`}
         >
           <div
-            className="liquid-glass-pill inline-flex items-center gap-2.5 lg:gap-3 px-3.5 lg:px-4 py-1.5 rounded-full text-xs text-white/90 whitespace-nowrap shrink-0"
+            className="liquid-glass-pill inline-flex items-center gap-2 lg:gap-2.5 px-3 lg:px-3.5 py-1.5 rounded-full text-xs text-white/90 whitespace-nowrap shrink-0"
             title={`Configurazione: ${status.config_path}`}
           >
             <span className="font-display font-semibold tracking-[0.16em] uppercase text-white">
@@ -325,8 +323,9 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
               <circle cx="5.5" cy="5" r="1.6" fill="currentColor" />
               <circle cx="10.5" cy="11" r="1.6" fill="currentColor" />
             </svg>
-            <span className="hidden xl:inline">Centro di Controllo</span>
-            <span className="xl:hidden">Controllo</span>
+            <span>
+              {cssWidth >= 1440 ? "Centro di Controllo" : "Controllo"}
+            </span>
           </button>
 
           {updateVersion && onOpenUpdate && (
@@ -334,25 +333,47 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
               type="button"
               onClick={onOpenUpdate}
               title={`Aggiornamento HomeTV v${updateVersion} disponibile`}
-              className="liquid-glass-pill tv-pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold text-sky-100 border-sky-300/40 cursor-pointer whitespace-nowrap shrink-0"
+              className="liquid-glass-pill tv-pill-btn inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full text-[0.6875rem] font-semibold text-sky-100 border-sky-300/40 cursor-pointer whitespace-nowrap shrink-0"
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-300 shadow-[0_0_8px_rgba(125,211,252,0.95)]" />
-              <span>Aggiornamento v{updateVersion}</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-300 shadow-[0_0_8px_rgba(125,211,252,0.95)] shrink-0" />
+              <span>
+                {cssWidth >= 1150
+                  ? `Aggiornamento v${updateVersion}`
+                  : `v${updateVersion}`}
+              </span>
             </button>
           )}
 
           {gamepadConnected && (
-            <span className="liquid-glass-pill hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium text-emerald-100 whitespace-nowrap shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span className="hidden lg:inline">Controller Xbox</span>
-              <span className="lg:hidden">Pad</span>
+            <span
+              title="Controller Xbox connesso"
+              aria-label="Controller Xbox connesso"
+              className="liquid-glass-pill hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[0.6875rem] font-medium text-emerald-100 whitespace-nowrap shrink-0"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                className="w-3.5 h-3.5 text-emerald-200 shrink-0"
+                aria-hidden="true"
+              >
+                <path
+                  d="M5.2 6.5H14.8C16.5 6.5 17.6 8 17.3 9.7L16.5 13.7C16.3 14.7 15.2 15.3 14.3 14.9L12.1 13.7H7.9L5.7 14.9C4.8 15.3 3.7 14.7 3.5 13.7L2.7 9.7C2.4 8 3.5 6.5 5.2 6.5Z"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
+                />
+                <circle cx="13.4" cy="9.4" r="0.8" fill="currentColor" />
+                <circle cx="14.9" cy="10.7" r="0.8" fill="currentColor" />
+              </svg>
+              <span>{cssWidth >= 1440 ? "Controller Xbox" : "Pad"}</span>
             </span>
           )}
         </div>
 
-        {/* Right: compact clock when clock_style === 'compact' OR !show_top_shelf OR viewportWidth < 1024 */}
+        {/* Right: compact clock when clock_style === 'compact' OR !show_top_shelf OR cssWidth < 1024 */}
         {effectiveCompactClock ? (
-          <time className="liquid-glass-pill px-3.5 lg:px-4 py-1.5 rounded-full text-sm font-semibold tabular-nums text-white whitespace-nowrap shrink-0">
+          <time className="liquid-glass-pill px-3 lg:px-3.5 py-1.5 rounded-full text-sm font-semibold tabular-nums text-white whitespace-nowrap shrink-0">
             {formatCompactTime(now, clock24h)}
           </time>
         ) : (

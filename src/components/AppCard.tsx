@@ -5,6 +5,7 @@ import { AppIcon } from "./AppIcon";
 
 interface AppCardProps {
   app: AppEntry;
+  index?: number;
   isFocused: boolean;
   showLabel: boolean;
   accentOverride?: string;
@@ -12,8 +13,10 @@ interface AppCardProps {
   animationIntensity?: AnimationIntensity;
   reducedEffects?: boolean;
   parallaxTilt?: boolean;
-  onFocus: () => void;
-  onActivate: () => void;
+  onFocus?: () => void;
+  onFocusIndex?: (index: number) => void;
+  onActivate?: () => void;
+  onActivateApp?: (app: AppEntry) => void;
   onDelete: (app: AppEntry) => void;
 }
 
@@ -49,6 +52,7 @@ function resetTiltVars(el: HTMLElement | null): void {
 export const AppCard: React.FC<AppCardProps> = React.memo(
   ({
     app,
+    index = 0,
     isFocused,
     showLabel,
     accentOverride,
@@ -57,7 +61,9 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
     reducedEffects = false,
     parallaxTilt = true,
     onFocus,
+    onFocusIndex,
     onActivate,
+    onActivateApp,
     onDelete,
   }) => {
     const cardRef = useRef<HTMLDivElement>(null);
@@ -135,6 +141,22 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
       };
     }, []);
 
+    const triggerFocus = useCallback(() => {
+      if (onFocusIndex) {
+        onFocusIndex(index);
+      } else {
+        onFocus?.();
+      }
+    }, [index, onFocus, onFocusIndex]);
+
+    const triggerActivate = useCallback(() => {
+      if (onActivateApp) {
+        onActivateApp(app);
+      } else {
+        onActivate?.();
+      }
+    }, [app, onActivate, onActivateApp]);
+
     const handlePointerMove = useCallback(
       (e: React.PointerEvent<HTMLDivElement>) => {
         const prev = lastPointerPosRef.current;
@@ -144,7 +166,7 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
           if (dx * dx + dy * dy > 16) {
             setInputModality("pointer");
             if (!isFocused) {
-              onFocus();
+              triggerFocus();
             }
             lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
           }
@@ -198,7 +220,7 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
           );
         });
       },
-      [isFocused, onFocus, tiltActive, animationIntensity]
+      [isFocused, triggerFocus, tiltActive, animationIntensity]
     );
 
     const handlePointerLeave = useCallback(() => {
@@ -237,8 +259,8 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
               type="button"
               aria-label={`Avvia ${app.name}`}
               aria-pressed={isFocused}
-              onFocus={onFocus}
-              onClick={onActivate}
+              onFocus={triggerFocus}
+              onClick={triggerActivate}
               style={{
                 background: reducedEffects
                   ? `linear-gradient(140deg, ${accent}2e 0%, rgba(18, 23, 38, 0.9) 62%, rgba(10, 13, 22, 0.96) 100%)`
@@ -276,7 +298,7 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
                   className={`tv-card-icon-svg text-white ${
                     reducedEffects
                       ? ""
-                      : "drop-shadow-[0_8px_20px_rgba(0,0,0,0.45)]"
+                      : "drop-shadow-[0_4px_12px_rgba(0,0,0,0.4)]"
                   }`}
                 />
               </div>
@@ -316,7 +338,7 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
               isFocused
                 ? `text-white opacity-100 ${
                     isMinimalMotion ? "translate-y-0" : "translate-y-0.5"
-                  } ${reducedEffects ? "" : "drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"}`
+                  } ${reducedEffects ? "" : "drop-shadow-[0_2px_6px_rgba(0,0,0,0.7)]"}`
                 : "text-white opacity-60 translate-y-0"
             }`}
           >
@@ -331,23 +353,27 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
 AppCard.displayName = "AppCard";
 
 interface AddAppCardProps {
+  index?: number;
   isFocused: boolean;
   showLabel: boolean;
   animationsEnabled?: boolean;
   animationIntensity?: AnimationIntensity;
   reducedEffects?: boolean;
-  onFocus: () => void;
+  onFocus?: () => void;
+  onFocusIndex?: (index: number) => void;
   onActivate: () => void;
 }
 
 export const AddAppCard: React.FC<AddAppCardProps> = React.memo(
   ({
+    index,
     isFocused,
     showLabel,
     animationsEnabled = true,
     animationIntensity = "full",
     reducedEffects = false,
     onFocus,
+    onFocusIndex,
     onActivate,
   }) => {
     const cardRef = useRef<HTMLDivElement>(null);
@@ -367,6 +393,14 @@ export const AddAppCard: React.FC<AddAppCardProps> = React.memo(
       }
     }, [isFocused, animationsEnabled, animationIntensity]);
 
+    const triggerFocus = useCallback(() => {
+      if (onFocusIndex && typeof index === "number") {
+        onFocusIndex(index);
+      } else {
+        onFocus?.();
+      }
+    }, [index, onFocus, onFocusIndex]);
+
     const handlePointerMove = useCallback(
       (e: React.PointerEvent<HTMLButtonElement>) => {
         const prev = lastPointerPosRef.current;
@@ -376,7 +410,7 @@ export const AddAppCard: React.FC<AddAppCardProps> = React.memo(
           if (dx * dx + dy * dy > 16) {
             setInputModality("pointer");
             if (!isFocused) {
-              onFocus();
+              triggerFocus();
             }
             lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
           }
@@ -384,7 +418,7 @@ export const AddAppCard: React.FC<AddAppCardProps> = React.memo(
           lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
         }
       },
-      [isFocused, onFocus]
+      [isFocused, triggerFocus]
     );
 
     return (
@@ -414,7 +448,7 @@ export const AddAppCard: React.FC<AddAppCardProps> = React.memo(
             onPointerLeave={() => {
               lastPointerPosRef.current = null;
             }}
-            onFocus={onFocus}
+            onFocus={triggerFocus}
             onClick={onActivate}
             style={{
               background: reducedEffects
@@ -454,7 +488,7 @@ export const AddAppCard: React.FC<AddAppCardProps> = React.memo(
               isFocused
                 ? `text-white opacity-100 ${
                     isMinimalMotion ? "translate-y-0" : "translate-y-0.5"
-                  } ${reducedEffects ? "" : "drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"}`
+                  } ${reducedEffects ? "" : "drop-shadow-[0_2px_6px_rgba(0,0,0,0.7)]"}`
                 : "text-white opacity-55 translate-y-0"
             }`}
           >

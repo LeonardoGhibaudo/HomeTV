@@ -761,12 +761,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div
         ref={resolvedPanelRef}
         tabIndex={-1}
-        className="liquid-glass-modal animate-modal-in w-full max-w-4xl rounded-[28px] p-6 sm:p-7 text-white max-h-[90vh] flex flex-col outline-none"
+        className="liquid-glass-modal animate-modal-in w-full max-w-5xl rounded-[28px] p-5 sm:p-7 text-white max-h-[90vh] flex flex-col overflow-hidden outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/10 shrink-0">
-          <div>
+          <div className="min-w-0">
             <h2
               id="settings-modal-title"
               className="font-display text-2xl font-semibold tracking-tight text-white"
@@ -782,7 +782,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             data-nav-item
             onClick={handleCloseSafely}
             aria-label="Chiudi impostazioni"
-            className="tv-pill-btn w-9 h-9 rounded-full bg-white/12 hover:bg-white/22 flex items-center justify-center text-white cursor-pointer"
+            className="tv-pill-btn w-9 h-9 rounded-full bg-white/12 hover:bg-white/22 flex items-center justify-center text-white cursor-pointer shrink-0"
           >
             <svg viewBox="0 0 20 20" fill="none" className="w-4 h-4">
               <path
@@ -799,7 +799,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div
           role="tablist"
           aria-label="Sezioni impostazioni"
-          className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1.5 rounded-2xl bg-black/40 border border-white/12 my-4 shrink-0"
+          className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 p-1.5 rounded-2xl bg-black/40 border border-white/12 my-4 shrink-0"
         >
           {(
             [
@@ -820,7 +820,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 data-nav-tab
                 aria-selected={active}
                 onClick={() => setActiveTab(tab.id)}
-                className={`tv-pill-btn py-2 px-2.5 rounded-xl text-xs sm:text-[13px] font-medium cursor-pointer truncate ${
+                className={`tv-pill-btn flex-1 min-w-fit py-2 px-2 sm:px-3 rounded-xl text-xs sm:text-[13px] font-medium cursor-pointer whitespace-nowrap text-center ${
                   active
                     ? "tv-active-light shadow-sm"
                     : "text-white/75 hover:text-white"
@@ -833,7 +833,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Scrollable body with .tv-scrollport-pad so focus glows never clip */}
-        <div className="flex-1 overflow-y-auto tv-scroll tv-scrollport-pad px-2.5 -mx-2.5 py-1.5">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden tv-scroll tv-scrollport-pad px-2.5 -mx-2.5 py-1.5">
           <div
             key={activeTab}
             className="animate-tab-in space-y-5"
@@ -927,8 +927,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 {/* Custom Wallpaper Upload & URL */}
                 <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium text-white">
                         Sfondo personalizzato
                       </div>
@@ -950,7 +950,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={() => {
                         if (!uploading) fileInputRef.current?.click();
                       }}
-                      className={`tv-pill-btn tv-active-light shrink-0 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer ${
+                      className={`tv-pill-btn tv-active-light shrink-0 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer whitespace-nowrap ${
                         uploading ? "opacity-50" : ""
                       }`}
                     >
@@ -958,19 +958,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   </div>
 
-                  <form onSubmit={handleApplyUrl} className="flex gap-2">
+                  <form onSubmit={handleApplyUrl} className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="url"
                       data-nav-item
                       value={urlInput}
                       onChange={(e) => setUrlInput(e.target.value)}
                       placeholder="https://esempio.com/sfondo-4k.jpg"
-                      className="flex-1 rounded-xl bg-black/40 border border-white/15 px-3.5 py-2 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-white/60 font-mono"
+                      className="flex-1 min-w-0 rounded-xl bg-black/40 border border-white/15 px-3.5 py-2 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-white/60 font-mono"
                     />
                     <button
                       type="submit"
                       data-nav-item
-                      className="tv-pill-btn px-4 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/15 text-xs font-medium text-white cursor-pointer"
+                      className="tv-pill-btn px-4 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/15 text-xs font-medium text-white cursor-pointer shrink-0 whitespace-nowrap"
                     >
                       Applica URL
                     </button>
@@ -1287,8 +1287,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     disabled={!settings.show_clock}
                     onToggle={(v) => update({ clock_24h: v })}
                   />
-                  <div className="flex items-center justify-between gap-4 py-3 px-4 rounded-2xl bg-white/[0.04] border border-white/10">
-                    <div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-3 px-4 rounded-2xl bg-white/[0.04] border border-white/10">
+                    <div className="min-w-0">
                       <div className="text-sm font-medium text-white">
                         Stile orologio
                       </div>
@@ -1296,7 +1296,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         Grande sullo sfondo (tvOS) o compatto nella barra in alto
                       </div>
                     </div>
-                    <div className="flex gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 shrink-0">
                       {(
                         [
                           { id: "depth", label: "Grande (Hero)" },
@@ -1308,7 +1308,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           type="button"
                           data-nav-item
                           onClick={() => update({ clock_style: opt.id })}
-                          className={`tv-pill-btn px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${
+                          className={`tv-pill-btn px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap ${
                             settings.clock_style === opt.id
                               ? "tv-active-light"
                               : "bg-white/10 text-white/75 hover:text-white"
@@ -1945,9 +1945,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onToggle={(v) => update({ keep_alive_on_close: v })}
                   />
 
+                  <ToggleRow
+                    label="Abilita shortcut globali (Openbox / Gamepad)"
+                    description="Consente a HomeTV di ricevere scorciatoie globali (Super+H, Super+C, Super+Tab, F9/F10, volume) anche da app esterne"
+                    checked={settings.global_shortcuts_enabled}
+                    onToggle={(v) => update({ global_shortcuts_enabled: v })}
+                  />
+
                   <div className="rounded-2xl bg-white/[0.04] border border-white/12 p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <div className="text-sm font-semibold text-white">
                           Watchdog Auto-Restart &amp; Shortcut Globali Openbox
                         </div>
@@ -1975,7 +1982,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             setDesktopInstalling(false);
                           }
                         }}
-                        className="tv-pill-btn tv-active-light px-4 py-2 rounded-full text-xs font-semibold cursor-pointer shrink-0 disabled:opacity-55"
+                        className="tv-pill-btn tv-active-light px-4 py-2 rounded-full text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-55"
                       >
                         {desktopInstalling
                           ? "Installazione..."
@@ -1986,37 +1993,90 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </button>
                     </div>
 
-                    {desktopStatus && (
-                      <div className="flex flex-wrap gap-1.5 text-[11px]">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full border ${
-                            desktopStatus.watchdog_installed
-                              ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-100"
-                              : "bg-white/8 border-white/15 text-white/65"
-                          }`}
-                        >
-                          Watchdog:{" "}
-                          {desktopStatus.watchdog_installed
-                            ? "Attivo"
-                            : "Non installato"}
-                        </span>
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full border ${
-                            desktopStatus.openbox_shortcuts_installed
-                              ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-100"
-                              : "bg-white/8 border-white/15 text-white/65"
-                          }`}
-                        >
-                          Openbox rc.xml:{" "}
-                          {desktopStatus.openbox_shortcuts_installed
-                            ? "Configurato"
-                            : "Da installare"}
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded-full bg-white/8 border border-white/15 text-white/75 font-mono">
-                          Local IPC: 127.0.0.1:{desktopStatus.local_control_port}
-                        </span>
-                      </div>
-                    )}
+                    {desktopStatus && (() => {
+                      const desktopCaps =
+                        desktopStatus as DesktopIntegrationStatus & {
+                          has_curl?: boolean;
+                          has_pactl?: boolean;
+                          has_amixer?: boolean;
+                          has_x11_display?: boolean;
+                        };
+                      return (
+                        <div className="flex flex-wrap gap-1.5 text-[11px]">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full border whitespace-nowrap ${
+                              desktopStatus.watchdog_installed
+                                ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-100"
+                                : "bg-white/8 border-white/15 text-white/65"
+                            }`}
+                          >
+                            Watchdog:{" "}
+                            {desktopStatus.watchdog_installed
+                              ? "Attivo"
+                              : "Non installato"}
+                          </span>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full border whitespace-nowrap ${
+                              desktopStatus.openbox_shortcuts_installed
+                                ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-100"
+                                : "bg-white/8 border-white/15 text-white/65"
+                            }`}
+                          >
+                            Openbox rc.xml:{" "}
+                            {desktopStatus.openbox_shortcuts_installed
+                              ? "Configurato"
+                              : "Da installare"}
+                          </span>
+                          {typeof desktopCaps?.has_curl === "boolean" && (
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full border whitespace-nowrap font-mono ${
+                                desktopCaps.has_curl
+                                  ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-100"
+                                  : "bg-amber-500/15 border-amber-400/35 text-amber-100"
+                              }`}
+                            >
+                              curl: {desktopCaps.has_curl ? "OK" : "Mancante"}
+                            </span>
+                          )}
+                          {typeof desktopCaps?.has_pactl === "boolean" && (
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full border whitespace-nowrap font-mono ${
+                                desktopCaps.has_pactl
+                                  ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-100"
+                                  : "bg-white/8 border-white/15 text-white/65"
+                              }`}
+                            >
+                              pactl: {desktopCaps.has_pactl ? "OK" : "Assente"}
+                            </span>
+                          )}
+                          {typeof desktopCaps?.has_amixer === "boolean" && (
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full border whitespace-nowrap font-mono ${
+                                desktopCaps.has_amixer
+                                  ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-100"
+                                  : "bg-white/8 border-white/15 text-white/65"
+                              }`}
+                            >
+                              amixer: {desktopCaps.has_amixer ? "OK" : "Assente"}
+                            </span>
+                          )}
+                          {typeof desktopCaps?.has_x11_display === "boolean" && (
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full border whitespace-nowrap font-mono ${
+                                desktopCaps.has_x11_display
+                                  ? "bg-sky-500/15 border-sky-400/35 text-sky-100"
+                                  : "bg-white/8 border-white/15 text-white/65"
+                              }`}
+                            >
+                              X11: {desktopCaps.has_x11_display ? "Attivo" : "Assente"}
+                            </span>
+                          )}
+                          <span className="px-2.5 py-0.5 rounded-full bg-white/8 border border-white/15 text-white/75 font-mono whitespace-nowrap">
+                            Local IPC: 127.0.0.1:{desktopStatus.local_control_port}
+                          </span>
+                        </div>
+                      );
+                    })()}
 
                     {desktopNotice && (
                       <div className="text-xs text-sky-200 bg-sky-500/12 border border-sky-400/30 rounded-xl px-3 py-2">
@@ -2025,27 +2085,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-white/70 pt-1">
-                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex items-center justify-between gap-2">
+                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                         <span>Torna alla Home</span>
-                        <kbd className="font-mono text-white/95">
+                        <kbd className="font-mono text-white/95 break-words">
                           Super+H · Alt+Home · Home
                         </kbd>
                       </div>
-                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex items-center justify-between gap-2">
+                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                         <span>Centro Controllo Globale</span>
-                        <kbd className="font-mono text-white/95">
+                        <kbd className="font-mono text-white/95 break-words">
                           Super+C · F9 · Guide
                         </kbd>
                       </div>
-                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex items-center justify-between gap-2">
+                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                         <span>App Switcher Globale</span>
-                        <kbd className="font-mono text-white/95">
+                        <kbd className="font-mono text-white/95 break-words">
                           Super+Tab · F10
                         </kbd>
                       </div>
-                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex items-center justify-between gap-2">
+                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                         <span>Volume &amp; Muto</span>
-                        <kbd className="font-mono text-white/95">
+                        <kbd className="font-mono text-white/95 break-words">
                           Vol± · Ctrl+Alt+↑/↓/M · LB/RB
                         </kbd>
                       </div>
@@ -2123,7 +2183,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-semibold text-white">
                           Versione attuale: v
-                          {updateInfo?.current_version || "1.1.1"}
+                          {updateInfo?.current_version || "1.1.2"}
                         </span>
                         {updateInfo && !updateInfo.update_available && (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-100 text-[11px] font-medium">
@@ -2140,7 +2200,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
 
                       {updateInfo?.target_path && (
-                        <span className="font-mono text-[11px] text-white/50 truncate max-w-[280px]">
+                        <span className="font-mono text-[11px] text-white/50 truncate max-w-full sm:max-w-[18rem]">
                           {updateInfo.target_path}
                         </span>
                       )}
@@ -2234,7 +2294,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                         <div className="h-1.5 rounded-full bg-white/12 overflow-hidden">
                           <div
-                            className="h-full w-full rounded-full bg-gradient-to-r from-sky-400 via-cyan-300 to-indigo-300 origin-left transition-transform duration-300 will-change-transform"
+                            className="h-full w-full rounded-full bg-gradient-to-r from-sky-400 via-cyan-300 to-indigo-300 origin-left transition-transform duration-300"
                             style={{
                               transform: `scaleX(${Math.max(
                                 0.03,
@@ -2572,8 +2632,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onToggle={(v) => update({ startup_animation: v })}
                   />
 
-                  <div className="flex items-center justify-between gap-4 py-3 px-4 rounded-2xl bg-white/[0.04] border border-white/10">
-                    <div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-3 px-4 rounded-2xl bg-white/[0.04] border border-white/10">
+                    <div className="min-w-0">
                       <div className="text-sm font-medium text-white">
                         Stile animazione avvio
                       </div>
@@ -2581,7 +2641,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         Mix Apple tvOS + Gemini Intelligence o versione breve minimale
                       </div>
                     </div>
-                    <div className="flex gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 shrink-0">
                       {(
                         [
                           { id: "gemini_tvos", label: "tvOS × Gemini" },
@@ -2593,7 +2653,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           type="button"
                           data-nav-item
                           onClick={() => update({ startup_style: opt.id })}
-                          className={`tv-pill-btn px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${
+                          className={`tv-pill-btn px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap ${
                             settings.startup_style === opt.id
                               ? "tv-active-light"
                               : "bg-white/10 text-white/75 hover:text-white"
@@ -2799,8 +2859,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                     {settings.remote_enabled && (
                       <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-                        <div className="space-y-3 flex-1 w-full">
-                          <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-3 flex-1 min-w-0 w-full">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <label className="block">
                               <span className="text-xs font-medium text-white/75">
                                 Porta LAN
@@ -2891,12 +2951,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 pt-4 mt-4 border-t border-white/10 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 mt-4 border-t border-white/10 shrink-0">
           <button
             type="button"
             data-nav-item
             onClick={handleResetDefaults}
-            className="tv-pill-btn px-3 py-1.5 rounded-full text-xs text-white/65 hover:text-white cursor-pointer"
+            className="tv-pill-btn px-3 py-1.5 rounded-full text-xs text-white/65 hover:text-white cursor-pointer whitespace-nowrap"
           >
             Ripristina predefiniti
           </button>
@@ -2904,7 +2964,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             data-nav-item
             onClick={handleCloseSafely}
-            className="tv-pill-btn tv-active-light px-6 py-2 rounded-full text-sm font-semibold cursor-pointer"
+            className="tv-pill-btn tv-active-light px-6 py-2 rounded-full text-sm font-semibold cursor-pointer whitespace-nowrap"
           >
             Fatto (Esc)
           </button>

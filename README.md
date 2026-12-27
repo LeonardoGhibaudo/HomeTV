@@ -112,17 +112,32 @@ chmod +x HomeTV_*_amd64.AppImage
 sudo dnf install ./HomeTV-*.x86_64.rpm
 ```
 
-### Recommended Runtime Dependencies
-To launch `kiosk_url` web apps in fullscreen kiosk mode, install Chromium (or Chrome, Brave, or Firefox):
+### Minimal Debian Netinst + Openbox TV Setup (Automated)
+For headless or minimal Debian Netinst HTPCs running **Xorg + Openbox + xinit + CasaOS** (~3 GB RAM), use the idempotent setup script in [`scripts/setup-debian.sh`](./scripts/setup-debian.sh):
 ```bash
-sudo apt update && sudo apt install -y chromium
+# Preview all packages and files without modifying the system
+bash scripts/setup-debian.sh --dry-run --user poro --appimage /home/poro/launcher.AppImage
+
+# Install minimal runtime deps + Openbox rc.xml + autostart + watchdog + .xinitrc
+sudo bash scripts/setup-debian.sh --user poro --appimage /home/poro/launcher.AppImage --with-power-sudoers
+```
+What `setup-debian.sh` installs and configures:
+- **Runtime packages**: `xorg`, `openbox`, `xinit`, `libwebkit2gtk-4.1-0`, `libfuse2t64` (or `libfuse2` on Debian 12), `curl`, `xdotool`, `wmctrl`, `pulseaudio-utils` / `alsa-utils`, `chromium` (or `firefox-esr`), and `fonts-dejavu-core`.
+- **X11 & WebKitGTK environment**: `~/.xinitrc` sets `DISPLAY=:0` and `WEBKIT_DISABLE_DMABUF_RENDERER=1` before launching `exec openbox-session`.
+- **Openbox `rc.xml` & Global Shortcuts**: Installs [`scripts/openbox-rc.template.xml`](./scripts/openbox-rc.template.xml) (and Settings → *Installa Shortcut Globali & Watchdog* validates XML structure, removes conflicting default keybinds such as `C-A-Up`/`C-A-Down`, and preserves `.hometv.bak` backups).
+- **Auto-Restart Watchdog**: Installs [`scripts/hometv-watchdog.sh`](./scripts/hometv-watchdog.sh) into `~/.config/hometv/hometv-watchdog.sh` with `/proc`-verified lockfile, dual-instance guard against `127.0.0.1:8766/local/ping`, `.restart-pending` coordination during self-updates/restarts, `.clean-exit` handling on shutdown, and crash-loop backoff (`1s → 2s → 5s → 10s`).
+
+### Recommended Runtime Dependencies & External App Remote Control
+To launch `kiosk_url` web apps (such as YouTube TV with isolated `--class` and `--user-data-dir` profiles) and forward **Smartphone Web Remote** D-Pad/Select/Back/Play/Text commands to active external windows on `DISPLAY=:0`, install:
+```bash
+sudo apt update && sudo apt install -y chromium curl xdotool wmctrl pulseaudio-utils alsa-utils
 ```
 To install Linux apps directly from the built-in Store, `flatpak` is recommended (HomeTV also auto-detects `apt`, `dnf`, and `pacman`).
 
 ### Optional: Passwordless Power Controls on Headless Debian + Openbox
 If your HTPC runs minimal Xorg + Openbox without a desktop session manager (polkit), allow your user to run `systemctl poweroff/reboot/suspend` from the Control Center Power Menu without a password prompt:
 ```bash
-echo "$USER ALL=(ALL) NOPASSWD: /bin/systemctl poweroff, /bin/systemctl reboot, /bin/systemctl suspend" | sudo tee /etc/sudoers.d/hometv-power
+echo "$USER ALL=(ALL) NOPASSWD: /bin/systemctl poweroff, /bin/systemctl reboot, /bin/systemctl suspend, /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot, /usr/bin/systemctl suspend" | sudo tee /etc/sudoers.d/hometv-power
 sudo chmod 0440 /etc/sudoers.d/hometv-power
 ```
 

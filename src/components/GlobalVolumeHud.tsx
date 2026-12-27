@@ -42,7 +42,7 @@ export const GlobalVolumeHud: React.FC<GlobalVolumeHudProps> = React.memo(
           <div
             onMouseEnter={onKeepAlive}
             onPointerDown={onKeepAlive}
-            className="pointer-events-auto tv-glass-hud rounded-full px-4 py-2.5 max-w-[94vw] w-max flex items-center gap-3 shadow-[0_24px_64px_rgba(0,0,0,0.68),inset_0_1px_1.5px_rgba(255,255,255,0.38)] border border-white/25 backdrop-blur-2xl"
+            className="pointer-events-auto tv-glass-hud rounded-full px-4 py-2.5 max-w-[94vw] w-max flex items-center gap-3 shadow-[0_14px_36px_rgba(0,0,0,0.58),inset_0_1px_1.5px_rgba(255,255,255,0.34)] border border-white/25"
           >
             <button
               type="button"
@@ -88,8 +88,8 @@ export const GlobalVolumeHud: React.FC<GlobalVolumeHudProps> = React.memo(
               )}
             </button>
 
-            <div className="flex flex-col w-[150px] sm:w-[190px] shrink-0">
-              <div className="flex items-center justify-between text-[11px] font-medium text-white/80 mb-1 gap-2">
+            <div className="flex flex-col w-[11rem] shrink-0">
+              <div className="flex items-center justify-between text-[0.6875rem] font-medium text-white/80 mb-1 gap-2">
                 <span className="truncate">{activeSinkLabel}</span>
                 <span className="font-mono font-semibold text-white shrink-0">
                   {muted ? "Muto" : `${vol}%`}
@@ -126,7 +126,7 @@ export const GlobalVolumeHud: React.FC<GlobalVolumeHudProps> = React.memo(
               <button
                 type="button"
                 onClick={onReturnToApp}
-                className="px-3 py-1.5 rounded-full text-[11px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-100 cursor-pointer shrink-0 whitespace-nowrap max-w-[170px] truncate"
+                className="px-3 py-1.5 rounded-full text-[0.6875rem] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-100 cursor-pointer shrink-0 whitespace-nowrap max-w-[11rem] truncate"
               >
                 Torna a {activeRunningApp.name}
               </button>

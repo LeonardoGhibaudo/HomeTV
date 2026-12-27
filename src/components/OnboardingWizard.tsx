@@ -66,11 +66,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = React.memo(
         <div
           ref={panelRef}
           tabIndex={-1}
-          className="liquid-glass-modal animate-modal-panel w-full max-w-2xl rounded-[32px] p-6 sm:p-8 text-white outline-none flex flex-col gap-6 max-h-[90vh] overflow-y-auto tv-scroll"
+          className="liquid-glass-modal animate-modal-panel w-full max-w-[min(46rem,92vw)] rounded-[32px] p-5 sm:p-7 text-white outline-none flex flex-col gap-5 max-h-[90vh] overflow-y-auto overflow-x-hidden tv-scroll"
         >
           {/* Progress header */}
           <div className="flex items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-200">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-200 whitespace-nowrap">
               <span>HomeTV v1.0</span>
               <span className="text-white/40">·</span>
               <span>
@@ -82,7 +82,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = React.memo(
               type="button"
               data-nav-item=""
               onClick={handleSkip}
-              className="tv-pill-btn text-xs text-white/60 hover:text-white px-3 py-1 rounded-full cursor-pointer"
+              className="tv-pill-btn text-xs text-white/60 hover:text-white px-3 py-1 rounded-full cursor-pointer whitespace-nowrap shrink-0"
             >
               Salta (Esc)
             </button>
@@ -331,14 +331,14 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = React.memo(
               </div>
 
               <div className="rounded-2xl bg-white/[0.05] border border-white/12 p-4 flex flex-col sm:flex-row items-center justify-between gap-5">
-                <div className="space-y-3 flex-1">
+                <div className="space-y-3 flex-1 min-w-0 w-full">
                   <button
                     type="button"
                     data-nav-item=""
                     onClick={() =>
                       update({ remote_enabled: !settings.remote_enabled })
                     }
-                    className={`tv-pill-btn px-4 py-2 rounded-full text-xs font-semibold cursor-pointer ${
+                    className={`tv-pill-btn px-4 py-2 rounded-full text-xs font-semibold cursor-pointer whitespace-nowrap ${
                       settings.remote_enabled
                         ? "tv-active-light"
                         : "bg-white/12 text-white border border-white/20"
@@ -359,7 +359,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = React.memo(
                   </p>
                 </div>
 
-                {settings.remote_enabled && <QrCode value={remoteUrl} size={136} />}
+                {settings.remote_enabled && (
+                  <div className="shrink-0">
+                    <QrCode value={remoteUrl} size={136} />
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -372,7 +376,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = React.memo(
                   type="button"
                   data-nav-item=""
                   onClick={handlePrev}
-                  className="tv-pill-btn px-5 py-2.5 rounded-full bg-white/10 hover:bg-white/18 text-sm font-medium text-white cursor-pointer"
+                  className="tv-pill-btn px-5 py-2.5 rounded-full bg-white/10 hover:bg-white/18 text-sm font-medium text-white cursor-pointer whitespace-nowrap"
                 >
                   Indietro
                 </button>
@@ -383,7 +387,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = React.memo(
               type="button"
               data-nav-item=""
               onClick={handleNext}
-              className="tv-pill-btn tv-active-light px-7 py-2.5 rounded-full text-sm font-semibold cursor-pointer"
+              className="tv-pill-btn tv-active-light px-7 py-2.5 rounded-full text-sm font-semibold cursor-pointer whitespace-nowrap"
             >
               {step < TOTAL_STEPS - 1 ? "Continua" : "Inizia con HomeTV"}
             </button>

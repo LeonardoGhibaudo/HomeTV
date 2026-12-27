@@ -508,7 +508,7 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
                     )}
                     {app.web_url && (
                       <span
-                        className="px-2 py-0.5 rounded-md bg-emerald-400/10 border border-emerald-300/20 text-emerald-100 truncate max-w-[180px]"
+                        className="px-2 py-0.5 rounded-md bg-emerald-400/10 border border-emerald-300/20 text-emerald-100 truncate max-w-[11rem]"
                         title={app.web_url}
                       >
                         Web UI
@@ -700,7 +700,7 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
                     </div>
                     <div className="h-2 rounded-full bg-white/10 overflow-hidden">
                       <div
-                        className={`h-full w-full rounded-full origin-left transition-transform duration-300 will-change-transform ${
+                        className={`h-full w-full rounded-full origin-left transition-transform duration-300 ${
                           isHigh
                             ? "bg-gradient-to-r from-amber-400 to-rose-400"
                             : "bg-gradient-to-r from-sky-400 to-emerald-300"
@@ -814,7 +814,7 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
                         <td className="py-2 pr-3 font-mono uppercase text-white/70">
                           {p.protocol}
                         </td>
-                        <td className="py-2 pr-3 text-white/90 truncate max-w-[200px]">
+                        <td className="py-2 pr-3 text-white/90 truncate max-w-[12.5rem]">
                           {p.app_name}
                         </td>
                         <td className="py-2 text-right">
@@ -853,21 +853,21 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
           aria-modal="true"
           aria-label="Gestione Server CasaOS"
           onClick={(e) => e.stopPropagation()}
-          className="liquid-glass-modal w-full max-w-[1260px] h-full max-h-[92vh] rounded-[28px] p-5 sm:p-7 flex flex-col gap-4 overflow-hidden outline-none animate-modal-panel"
+          className="liquid-glass-modal w-full max-w-[min(78rem,94vw)] h-full max-h-[90vh] rounded-[28px] p-5 sm:p-7 flex flex-col gap-4 overflow-hidden outline-none animate-modal-panel"
         >
           {/* Header */}
           <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 pb-3 border-b border-white/10 shrink-0">
-            <div className="flex items-center gap-3.5 min-w-0">
+            <div className="flex items-center gap-3.5 min-w-0 flex-1">
               <div className="w-11 h-11 rounded-2xl bg-sky-500/20 border border-sky-300/35 flex items-center justify-center shrink-0 p-1.5">
                 <AppIcon icon="casaos" className="w-8 h-8" />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h1 className="font-display text-xl sm:text-2xl font-semibold text-white tracking-tight">
                     Gestione CasaOS
                   </h1>
                   <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${connBadge.pill}`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border whitespace-nowrap ${connBadge.pill}`}
                   >
                     <span className={`w-2 h-2 rounded-full ${connBadge.dot}`} />
                     <span>{connBadge.label}</span>
@@ -878,7 +878,7 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
                     )}
                   </span>
                   {overview?.casaos_version && (
-                    <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-mono text-white/80">
+                    <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-mono text-white/80 whitespace-nowrap">
                       v{overview.casaos_version}
                     </span>
                   )}
@@ -901,7 +901,7 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
                   if (loading) return;
                   onRefresh();
                 }}
-                className={`tv-pill-btn liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium text-white cursor-pointer ${
+                className={`tv-pill-btn liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium text-white cursor-pointer whitespace-nowrap shrink-0 ${
                   loading ? "opacity-70" : ""
                 }`}
               >
@@ -925,7 +925,7 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
                 type="button"
                 data-nav-item=""
                 onClick={onLaunchWebUi}
-                className="tv-pill-btn liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium text-sky-100 cursor-pointer"
+                className="tv-pill-btn liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium text-sky-100 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5">
                   <path
@@ -943,7 +943,7 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
                 type="button"
                 data-nav-item=""
                 onClick={onOpenSettings}
-                className="tv-pill-btn liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium text-white/90 hover:text-white cursor-pointer"
+                className="tv-pill-btn liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium text-white/90 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
               >
                 <span>Impostazioni CasaOS</span>
               </button>
@@ -953,7 +953,7 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
                 data-nav-item=""
                 aria-label="Chiudi schermo CasaOS"
                 onClick={onClose}
-                className="tv-pill-btn liquid-glass-pill px-3.5 py-2 rounded-full text-xs font-medium text-white/90 hover:text-white cursor-pointer"
+                className="tv-pill-btn liquid-glass-pill px-3.5 py-2 rounded-full text-xs font-medium text-white/90 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
               >
                 Chiudi (Esc)
               </button>
@@ -974,7 +974,7 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
                   data-nav-item=""
                   aria-pressed={selected}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`tv-pill-btn px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 ${
+                  className={`tv-pill-btn px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                     selected
                       ? "tv-active-light"
                       : "liquid-glass-pill text-white/85 hover:text-white"
@@ -998,7 +998,7 @@ export const CasaOSScreen: React.FC<CasaOSScreenProps> = React.memo(
           </nav>
 
           {/* Scrollable Content with px-3 -mx-3 py-2 so .tv-pill-btn focus glows never clip */}
-          <div className="flex-1 overflow-y-auto tv-scroll tv-scrollport-pad flex flex-col gap-5 px-3 -mx-3 py-2">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden tv-scroll tv-scrollport-pad flex flex-col gap-5 px-3 -mx-3 py-2">
             {loading && !overview ? (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 py-2">
                 {[0, 1, 2, 3, 4, 5].map((i) => (

@@ -49,6 +49,7 @@ export const LaunchTransition: React.FC<LaunchTransitionProps> = React.memo(
     const isPressing = phase === "pressing";
     const isReturning = phase === "returning";
     const isActiveExternal = phase === "active_external";
+    const isAnimatingTransform = isPressing || phase === "expanding" || isReturning;
 
     const backdropOpacity = isReturning ? 0 : isPressing ? 0.45 : 0.88;
 
@@ -93,7 +94,9 @@ export const LaunchTransition: React.FC<LaunchTransitionProps> = React.memo(
       >
         {/* Dimming backdrop layer — strictly opacity */}
         <div
-          className="pointer-events-none absolute inset-0 bg-[#04060d] will-change-[opacity]"
+          className={`pointer-events-none absolute inset-0 bg-[#04060d] ${
+            isAnimatingTransform ? "will-change-[opacity]" : ""
+          }`}
           style={{
             opacity: backdropOpacity,
             transition: `opacity ${transitionDuration} var(--tv-ease)`,
@@ -103,7 +106,9 @@ export const LaunchTransition: React.FC<LaunchTransitionProps> = React.memo(
 
         {/* Expanding Liquid Glass Launch Stage — strictly transform + opacity */}
         <div
-          className="relative w-full h-full flex flex-col items-center justify-center px-8 text-center will-change-[transform,opacity]"
+          className={`relative w-full h-full flex flex-col items-center justify-center px-8 text-center ${
+            isAnimatingTransform ? "will-change-[transform,opacity]" : ""
+          }`}
           style={{
             transform: stageTransform,
             opacity: stageOpacity,
@@ -113,7 +118,7 @@ export const LaunchTransition: React.FC<LaunchTransitionProps> = React.memo(
           {/* Ambient radial accent glow (suppressed in reducedEffects or minimal motion) */}
           {!effectiveReduced && !isMinimalOrReduced && (
             <div
-              className="tv-ambient-bloom pointer-events-none absolute w-[34rem] h-[34rem] rounded-full opacity-55"
+              className="tv-ambient-bloom pointer-events-none absolute w-[min(34rem,80vmin)] h-[min(34rem,80vmin)] rounded-full opacity-55"
               style={{
                 background: `radial-gradient(circle, ${accent}52 0%, ${accent}18 42%, transparent 72%)`,
               }}
@@ -126,11 +131,11 @@ export const LaunchTransition: React.FC<LaunchTransitionProps> = React.memo(
               e.stopPropagation();
               onDismiss();
             }}
-            className="liquid-glass-modal relative z-10 flex flex-col items-center rounded-[32px] px-10 py-9 max-w-md w-full"
+            className="liquid-glass-modal relative z-10 flex flex-col items-center rounded-[2rem] px-7 py-7 sm:px-10 sm:py-9 max-w-[min(28rem,90vw)] w-full"
           >
             <div
-              className={`w-24 h-24 rounded-[26px] flex items-center justify-center border border-white/25 mb-5 ${
-                effectiveReduced ? "" : "shadow-[0_18px_40px_rgba(0,0,0,0.55)]"
+              className={`w-20 h-20 sm:w-24 sm:h-24 rounded-[1.5rem] flex items-center justify-center border border-white/25 mb-5 ${
+                effectiveReduced ? "" : "shadow-[0_12px_28px_rgba(0,0,0,0.48)]"
               }`}
               style={{
                 background: effectiveReduced
@@ -140,10 +145,10 @@ export const LaunchTransition: React.FC<LaunchTransitionProps> = React.memo(
             >
               <AppIcon
                 icon={app.icon}
-                className={`w-14 h-14 text-white ${
+                className={`w-12 h-12 sm:w-14 sm:h-14 text-white ${
                   effectiveReduced
                     ? ""
-                    : "drop-shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
+                    : "drop-shadow-[0_4px_12px_rgba(0,0,0,0.4)]"
                 }`}
               />
             </div>

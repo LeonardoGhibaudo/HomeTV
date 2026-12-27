@@ -467,20 +467,22 @@ pub fn apply_staged_appimage(temp_path: &Path, target_path: &Path) -> Result<(),
     })
 }
 
-/// Spawns a detached shell helper that waits briefly for the current AppImage FUSE mount
-/// to exit cleanly and then `exec`s the newly replaced AppImage on the current `DISPLAY` (default `:0`).
-pub fn spawn_detached_restart(target_path: &Path) -> Result<(), String> {
+pub fn build_detached_restart_command(target_path: &Path) -> Command {
     let display = env::var("DISPLAY")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| ":0".to_string());
 
-    let mut cmd = Command::new("sh");
+    let mut cmd = crate::system::system_command("sh");
     cmd.arg("-c")
         .arg("sleep 1.2; exec \"$1\"")
         .arg("hometv-restart")
         .arg(target_path)
         .env("DISPLAY", display)
+        .env_remove("APPIMAGE")
+        .env_remove("APPDIR")
+        .env_remove("ARGV0")
+        .env_remove("OWD")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -492,6 +494,19 @@ pub fn spawn_detached_restart(target_path: &Path) -> Result<(), String> {
         cmd.process_group(0);
     }
 
+    cmd
+}
+
+/// Spawns a detached shell helper that waits briefly for the current AppImage FUSE mount
+/// to exit cleanly and then `exec`s the newly replaced AppImage on the current `DISPLAY` (default `:0`).
+/// When the HomeTV watchdog is active, skips spawning a duplicate process so the watchdog
+/// cleanly relaunches via `.restart-pending`.
+pub fn spawn_detached_restart(target_path: &Path) -> Result<(), String> {
+    if crate::resilience::is_watchdog_running() {
+        return Ok(());
+    }
+
+    let mut cmd = build_detached_restart_command(target_path);
     cmd.spawn()
         .map_err(|e| format!("Impossibile programmare il riavvio automatico: {e}"))?;
     Ok(())
@@ -690,7 +705,28 @@ where
         ),
     });
 
-    spawn_detached_restart(&target_path)?;
+    if let Err(err) = crate::resilience::mark_restart_in_progress() {
+        on_progress(UpdateProgressEvent {
+            stage: "error".to_string(),
+            downloaded_bytes: 0,
+            total_bytes,
+            percent: 0,
+            message: err.clone(),
+        });
+        return Err(err);
+    }
+
+    if let Err(err) = spawn_detached_restart(&target_path) {
+        crate::resilience::clear_restart_sentinel();
+        on_progress(UpdateProgressEvent {
+            stage: "error".to_string(),
+            downloaded_bytes: 0,
+            total_bytes,
+            percent: 0,
+            message: err.clone(),
+        });
+        return Err(err);
+    }
 
     Ok(UpdateInstallResult {
         installed_version: info.latest_version,
@@ -831,5 +867,25 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detached_restart_command_strips_appimage_and_ld_env() {
+        let cmd = build_detached_restart_command(Path::new("/home/poro/launcher.AppImage"));
+        let envs: Vec<_> = cmd.get_envs().collect();
+        for removed in [
+            "LD_LIBRARY_PATH",
+            "LD_PRELOAD",
+            "APPIMAGE",
+            "APPDIR",
+            "ARGV0",
+            "OWD",
+        ] {
+            assert!(
+                envs.iter().any(|(k, v)| k == &removed && v.is_none()),
+                "expected {removed} to be stripped from restart command"
+            );
+        }
+        assert!(envs.iter().any(|(k, v)| k == &"DISPLAY" && v.is_some()));
     }
 }
