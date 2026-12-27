@@ -4,7 +4,7 @@ use crate::system::{find_in_path, probe_host_tcp, tcp_reachable, AppState};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -606,7 +606,7 @@ pub fn run_command_with_timeout(
     timeout: Duration,
     max_bytes: usize,
 ) -> Option<(bool, String)> {
-    let mut child = Command::new(program)
+    let mut child = crate::system::system_command(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -197,6 +197,9 @@ export interface AppSettings {
   onboarding_completed: boolean;
   ram_watchdog_enabled: boolean;
   ram_watchdog_threshold: number;
+  ui_zoom: number;
+  keep_alive_on_close: boolean;
+  global_shortcuts_enabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -254,6 +257,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   onboarding_completed: false,
   ram_watchdog_enabled: true,
   ram_watchdog_threshold: 85,
+  ui_zoom: 100,
+  keep_alive_on_close: true,
+  global_shortcuts_enabled: true,
 };
 
 export interface WallpaperPresetMeta {
@@ -613,6 +619,40 @@ export interface RemoteServerStatus {
 export interface RemoteCommandPayload {
   action: string;
   value?: string;
+}
+
+export interface RunningAppEntry {
+  pid: number;
+  app_id: string;
+  name: string;
+  icon: string;
+  accent?: string;
+  started_at_ms: number;
+}
+
+export interface GlobalActionEvent {
+  action: "home" | "control_center" | "switcher" | "volume" | "mute" | string;
+  audio?: AudioState;
+  source?: string;
+}
+
+export interface DesktopIntegrationStatus {
+  is_linux: boolean;
+  openbox_detected: boolean;
+  openbox_shortcuts_installed: boolean;
+  watchdog_installed: boolean;
+  autostart_configured: boolean;
+  has_wmctrl: boolean;
+  has_xdotool: boolean;
+  local_control_port: number;
+  watchdog_script_path: string;
+  summary: string;
+}
+
+export interface DesktopIntegrationResult {
+  ok: boolean;
+  status: DesktopIntegrationStatus;
+  message: string;
 }
 
 export const SMART_TV_USER_AGENT =

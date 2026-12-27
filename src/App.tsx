@@ -5,6 +5,7 @@ import { AppSwitcher } from "./components/AppSwitcher";
 import { CasaOSScreen } from "./components/CasaOSScreen";
 import { ControlCenter } from "./components/ControlCenter";
 import { DepthBackdrop } from "./components/DepthBackdrop";
+import { GlobalVolumeHud } from "./components/GlobalVolumeHud";
 import { LaunchTransition } from "./components/LaunchTransition";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { ScreenSaver } from "./components/ScreenSaver";
@@ -20,22 +21,29 @@ import {
   casaosAppAction,
   checkForUpdate,
   checkSystemStatus,
+  closeRunningApp,
   deleteApp,
+  focusRunningApp,
   getApps,
+  getAudioState,
   getCasaosOverview,
   getJellyfinShelf,
   getRecentApps,
   getRemoteStatus,
+  getRunningApps,
   getSettings,
   getSystemInsights,
   installUpdate,
   isTauriRuntime,
   launchApp,
   launchCasaosUi,
+  lowerOverlayWindow,
   recordRecentApp,
   removeRecentApp,
   saveSettings,
+  setAudioVolume,
   syncRemoteServer,
+  toggleAudioMute,
   toggleFullscreen,
 } from "./lib/tauri";
 import { configureUiSounds, playUiSound } from "./lib/sound";
@@ -44,11 +52,13 @@ import {
   AddModalTab,
   AppEntry,
   AppSettings,
+  AudioState,
   CasaAppAction,
   CasaAppItem,
   CasaOverview,
   DEFAULT_SETTINGS,
   FocusZone,
+  GlobalActionEvent,
   GridColumnsMode,
   JellyfinMediaItem,
   JellyfinShelfData,
@@ -57,6 +67,7 @@ import {
   RecentAppEntry,
   RemoteCommandPayload,
   RemoteServerStatus,
+  RunningAppEntry,
   SystemInsights,
   SystemStatus,
   UpdateInfo,
@@ -158,6 +169,14 @@ export const App: React.FC = () => {
     useState<SettingsTab>("wallpaper");
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
+
+  // v1.1 Global Volume HUD, Zoom notice & Running Apps state
+  const [globalAudio, setGlobalAudio] = useState<AudioState | null>(null);
+  const [volumeHudVisible, setVolumeHudVisible] = useState(false);
+  const [zoomNotice, setZoomNotice] = useState<number | null>(null);
+  const [runningApps, setRunningApps] = useState<RunningAppEntry[]>([]);
+  const volumeHudTimerRef = useRef<number | null>(null);
+  const zoomNoticeTimerRef = useRef<number | null>(null);
   const [updateInstalling, setUpdateInstalling] = useState(false);
   const [updateProgress, setUpdateProgress] =
     useState<UpdateProgressEvent | null>(null);
@@ -628,7 +647,7 @@ export const App: React.FC = () => {
         ? "screensaver"
         : launchState.phase !== "idle"
           ? "launch"
-          : isAddModalOpen || isSettingsOpen
+          : isAddModalOpen || isSettingsOpen || isOnboardingOpen
             ? "modal"
             : isCasaosOpen
               ? "casaos"
@@ -1395,6 +1414,205 @@ export const App: React.FC = () => {
     toggleFullscreen().catch(() => {});
   }, []);
 
+  // Apply persistent UI Zoom (75%..150%) cleanly to root rem scale
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const zoom = Math.min(150, Math.max(75, settings.ui_zoom || 100));
+    document.documentElement.style.fontSize = `${(zoom / 100) * 16}px`;
+    return () => {
+      document.documentElement.style.fontSize = "";
+    };
+  }, [settings.ui_zoom]);
+
+  const refreshRunningApps = useCallback(() => {
+    void getRunningApps()
+      .then(setRunningApps)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (isControlCenterOpen || isSwitcherOpen) {
+      refreshRunningApps();
+    }
+  }, [isControlCenterOpen, isSwitcherOpen, refreshRunningApps]);
+
+  const scheduleHideVolumeHud = useCallback(() => {
+    if (volumeHudTimerRef.current !== null) {
+      window.clearTimeout(volumeHudTimerRef.current);
+    }
+    volumeHudTimerRef.current = window.setTimeout(() => {
+      volumeHudTimerRef.current = null;
+      setVolumeHudVisible(false);
+    }, 2800);
+  }, []);
+
+  const showVolumeHud = useCallback(
+    (audioState: AudioState) => {
+      setGlobalAudio(audioState);
+      setVolumeHudVisible(true);
+      scheduleHideVolumeHud();
+    },
+    [scheduleHideVolumeHud]
+  );
+
+  const handleVolumeDelta = useCallback(
+    (delta: number) => {
+      void (async () => {
+        try {
+          const current = globalAudio ?? (await getAudioState());
+          const target = Math.min(
+            100,
+            Math.max(0, current.volume_percent + delta)
+          );
+          const next = await setAudioVolume(target);
+          showVolumeHud(next);
+          playUiSound("focus");
+        } catch {
+          // ignore on hosts without audio backend
+        }
+      })();
+    },
+    [globalAudio, showVolumeHud]
+  );
+
+  const handleSetVolume = useCallback(
+    (percent: number) => {
+      void setAudioVolume(percent)
+        .then((next) => showVolumeHud(next))
+        .catch(() => {});
+    },
+    [showVolumeHud]
+  );
+
+  const handleToggleMute = useCallback(() => {
+    void toggleAudioMute()
+      .then((next) => {
+        showVolumeHud(next);
+        playUiSound("select");
+      })
+      .catch(() => {});
+  }, [showVolumeHud]);
+
+  const handleZoomDelta = useCallback(
+    (delta: number | "reset") => {
+      const nextZoom =
+        delta === "reset"
+          ? 100
+          : Math.min(150, Math.max(75, (settings.ui_zoom || 100) + delta));
+      if (nextZoom === settings.ui_zoom && delta !== "reset") return;
+      void handleSettingsChange({ ...settings, ui_zoom: nextZoom });
+      setZoomNotice(nextZoom);
+      if (zoomNoticeTimerRef.current !== null) {
+        window.clearTimeout(zoomNoticeTimerRef.current);
+      }
+      zoomNoticeTimerRef.current = window.setTimeout(() => {
+        zoomNoticeTimerRef.current = null;
+        setZoomNotice(null);
+      }, 1800);
+      playUiSound("focus");
+    },
+    [settings, handleSettingsChange]
+  );
+
+  const handleReturnHome = useCallback(() => {
+    setIsSettingsOpen(false);
+    setIsAddModalOpen(false);
+    setModalInitialSearchQuery("");
+    setIsCasaosOpen(false);
+    setIsSwitcherOpen(false);
+    setIsControlCenterOpen(false);
+    setIsScreenSaverOpen(false);
+    setFocusZone("grid");
+    setFocusedIndex(0);
+    playUiSound("back");
+  }, []);
+
+  const handleFocusRunningApp = useCallback(
+    (entry: RunningAppEntry) => {
+      setIsControlCenterOpen(false);
+      setIsSwitcherOpen(false);
+      setVolumeHudVisible(false);
+      void focusRunningApp(entry.pid, entry.name)
+        .then((msg) => showToast(msg))
+        .catch((err) => showToast(String(err), true));
+    },
+    [showToast]
+  );
+
+  const handleCloseRunningApp = useCallback(
+    (entry: RunningAppEntry) => {
+      void closeRunningApp(entry.pid)
+        .then((msg) => {
+          showToast(msg);
+          refreshRunningApps();
+        })
+        .catch((err) => showToast(String(err), true));
+    },
+    [showToast, refreshRunningApps]
+  );
+
+  // Listen for global actions (Openbox shortcuts, Linux gamepad Guide button, Alt+F4 close guard)
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+
+    import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<GlobalActionEvent>("hometv://global-action", (event) => {
+          if (cancelled) return;
+          const payload = event.payload;
+          refreshRunningApps();
+          switch (payload.action) {
+            case "home":
+              handleReturnHome();
+              if (payload.source === "close_guard") {
+                showToast(
+                  "HomeTV protetto da chiusura accidentale (Alt+F4) · Usa Impostazioni per uscire"
+                );
+              }
+              break;
+            case "control_center":
+              setIsSettingsOpen(false);
+              setIsAddModalOpen(false);
+              setIsCasaosOpen(false);
+              setIsSwitcherOpen(false);
+              setIsScreenSaverOpen(false);
+              setIsControlCenterOpen(true);
+              playUiSound("select");
+              break;
+            case "switcher":
+              setIsSettingsOpen(false);
+              setIsAddModalOpen(false);
+              setIsCasaosOpen(false);
+              setIsControlCenterOpen(false);
+              setIsScreenSaverOpen(false);
+              setIsSwitcherOpen(true);
+              playUiSound("select");
+              break;
+            case "volume":
+            case "mute":
+              if (payload.audio) {
+                showVolumeHud(payload.audio);
+              } else {
+                void getAudioState().then(showVolumeHud).catch(() => {});
+              }
+              break;
+          }
+        })
+      )
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [handleReturnHome, refreshRunningApps, showToast, showVolumeHud]);
+
   const handleSplashBeginExit = useCallback(() => {
     setSplashPhase("exiting");
   }, []);
@@ -1428,6 +1646,10 @@ export const App: React.FC = () => {
     onOpenControlCenter: handleOpenControlCenter,
     onOpenSettings: handleOpenSettings,
     onOpenScreenSaver: handleOpenScreenSaver,
+    onReturnHome: handleReturnHome,
+    onVolumeDelta: handleVolumeDelta,
+    onToggleMute: handleToggleMute,
+    onZoomDelta: handleZoomDelta,
     onDeleteFocused: handleDeleteFocused,
     onToggleFullscreen: handleToggleFullscreen,
     onDismissScreenSaver: handleDismissScreenSaver,
@@ -1573,11 +1795,12 @@ export const App: React.FC = () => {
             <div className="flex items-center gap-x-4 gap-y-1 flex-wrap">
               <span>↑↓←→ / Stick: Naviga</span>
               <span>Invio / Pad A: Avvia</span>
-              <span>H: CasaOS</span>
-              <span>/ o Pad X: Cerca</span>
-              <span>C o Menu: Centro di Controllo</span>
+              <span>Home: Torna Home</span>
+              <span>C / F9: Controllo Globale</span>
+              <span>/ / F10: Switcher</span>
+              <span>Vol± / M: Audio</span>
+              <span>Ctrl±: Zoom ({settings.ui_zoom}%)</span>
               <span>S: Impostazioni</span>
-              <span>L: Salvaschermo</span>
             </div>
             <span className="shrink-0">F11: Schermo intero</span>
           </footer>
@@ -1594,7 +1817,13 @@ export const App: React.FC = () => {
             insights={insights}
             insightsLoading={insightsLoading}
             remoteStatus={remoteStatus}
-            onClose={() => setIsControlCenterOpen(false)}
+            runningApps={runningApps}
+            onClose={() => {
+              setIsControlCenterOpen(false);
+              void lowerOverlayWindow();
+            }}
+            onReturnHome={handleReturnHome}
+            onFocusRunningApp={handleFocusRunningApp}
             onRefreshInsights={() => void refreshInsights()}
             onToggleFullscreen={handleToggleFullscreen}
             onOpenScreenSaver={handleOpenScreenSaver}
@@ -1614,8 +1843,15 @@ export const App: React.FC = () => {
             isOpen={isSwitcherOpen}
             apps={visibleApps}
             recentApps={recentApps}
+            runningApps={runningApps}
             services={insights?.services ?? []}
-            onClose={() => setIsSwitcherOpen(false)}
+            onClose={() => {
+              setIsSwitcherOpen(false);
+              void lowerOverlayWindow();
+            }}
+            onReturnHome={handleReturnHome}
+            onFocusRunningApp={handleFocusRunningApp}
+            onCloseRunningApp={handleCloseRunningApp}
             onLaunchApp={(app) => void handleLaunch(app)}
             onRemoveRecent={handleRemoveRecent}
             onOpenStoreWithQuery={handleOpenStoreWithQuery}
@@ -1642,8 +1878,8 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Unified Store / .desktop Importer / Manual Add Modal & Settings Modal */}
-      {(isAddModalOpen || isSettingsOpen) && (
+      {/* Unified Store / .desktop Importer / Manual Add Modal, Settings Modal & Onboarding */}
+      {(isAddModalOpen || isSettingsOpen || (isOnboardingOpen && splashPhase === "done")) && (
         <div ref={modalOverlayRef}>
           <AddAppModal
             isOpen={isAddModalOpen}
@@ -1680,6 +1916,20 @@ export const App: React.FC = () => {
             onOpenCasaosScreen={() => handleOpenCasaos(false)}
             onReplayStartup={handleReplayStartup}
             onStartScreenSaver={handleOpenScreenSaver}
+          />
+
+          <OnboardingWizard
+            isOpen={isOnboardingOpen && splashPhase === "done"}
+            settings={settings}
+            remoteStatus={remoteStatus}
+            onChangeSettings={(next) => void handleSettingsChange(next)}
+            onComplete={() => {
+              setIsOnboardingOpen(false);
+              void handleSettingsChange({
+                ...settings,
+                onboarding_completed: true,
+              });
+            }}
           />
         </div>
       )}
@@ -1748,19 +1998,26 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* v1.0 First-Run Onboarding Wizard */}
-      <OnboardingWizard
-        isOpen={isOnboardingOpen && splashPhase === "done"}
-        settings={settings}
-        remoteStatus={remoteStatus}
-        onChangeSettings={(next) => void handleSettingsChange(next)}
-        onComplete={() => {
-          setIsOnboardingOpen(false);
-          void handleSettingsChange({
-            ...settings,
-            onboarding_completed: true,
-          });
+      {/* Global Volume & Zoom Floating Liquid Glass HUD */}
+      <GlobalVolumeHud
+        visible={
+          volumeHudVisible && !isControlCenterOpen && splashPhase === "done"
+        }
+        audio={globalAudio}
+        zoomNotice={zoomNotice}
+        activeRunningApp={runningApps[0] ?? null}
+        onChangeVolume={handleSetVolume}
+        onToggleMute={handleToggleMute}
+        onOpenControlCenter={() => {
+          setVolumeHudVisible(false);
+          handleOpenControlCenter();
         }}
+        onReturnToApp={
+          runningApps[0]
+            ? () => handleFocusRunningApp(runningApps[0])
+            : undefined
+        }
+        onKeepAlive={scheduleHideVolumeHud}
       />
 
       {/* Liquid Glass Toast (z-[60] above modals, drawers, screensaver & splash) */}

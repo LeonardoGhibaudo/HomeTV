@@ -5,7 +5,7 @@ use crate::system::{find_in_path, is_effective_root, AppState, InstallerCapabili
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const MAX_OUTPUT_BYTES: u64 = 8 * 1024;
 const MAX_SEARCH_RESULTS: usize = 20;
@@ -582,7 +582,7 @@ fn read_bounded(mut reader: impl Read) -> String {
 }
 
 fn run_bounded_command(program: &str, args: &[String]) -> Result<(bool, String, String), String> {
-    let mut child = Command::new(program)
+    let mut child = crate::system::system_command(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -6,6 +6,7 @@ import {
   CasaServiceStatus,
   CatalogItem,
   RecentAppEntry,
+  RunningAppEntry,
 } from "../types";
 import { AppIcon } from "./AppIcon";
 
@@ -13,8 +14,12 @@ export interface AppSwitcherProps {
   isOpen: boolean;
   apps: AppEntry[];
   recentApps: RecentAppEntry[];
+  runningApps?: RunningAppEntry[];
   services: CasaServiceStatus[];
   onClose: () => void;
+  onReturnHome?: () => void;
+  onFocusRunningApp?: (entry: RunningAppEntry) => void;
+  onCloseRunningApp?: (entry: RunningAppEntry) => void;
   onLaunchApp: (app: AppEntry) => void;
   onRemoveRecent: (appId: string) => void;
   onOpenStoreWithQuery: (query: string) => void;
@@ -88,8 +93,12 @@ export const AppSwitcher: React.FC<AppSwitcherProps> = React.memo(
     isOpen,
     apps,
     recentApps,
+    runningApps = [],
     services,
     onClose,
+    onReturnHome,
+    onFocusRunningApp,
+    onCloseRunningApp,
     onLaunchApp,
     onRemoveRecent,
     onOpenStoreWithQuery,
@@ -250,6 +259,18 @@ export const AppSwitcher: React.FC<AppSwitcherProps> = React.memo(
               />
             </div>
 
+            {onReturnHome && (
+              <button
+                type="button"
+                data-nav-item=""
+                aria-label="Torna alla Home"
+                onClick={onReturnHome}
+                className="tv-pill-btn liquid-glass-pill px-3.5 py-2.5 rounded-full text-xs font-semibold text-sky-200 border-sky-400/35 hover:text-white cursor-pointer shrink-0"
+              >
+                ⌂ Home
+              </button>
+            )}
+
             <button
               type="button"
               data-nav-item=""
@@ -263,6 +284,71 @@ export const AppSwitcher: React.FC<AppSwitcherProps> = React.memo(
 
           {/* Scrollable Switcher & Results Body with .tv-scrollport-pad */}
           <div className="flex-1 overflow-y-auto tv-scroll tv-scrollport-pad px-2.5 -mx-2.5 py-2 flex flex-col gap-6">
+            {/* Live Running Apps Strip (Global Switcher) */}
+            {runningApps.length > 0 && (
+              <section aria-label="App in esecuzione">
+                <div className="flex items-center justify-between mb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)]" />
+                    <h2 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-200/90">
+                      App in esecuzione ({runningApps.length})
+                    </h2>
+                  </div>
+                  <span className="text-[11px] text-white/45">
+                    Invio: Riprendi finestra · ×: Chiudi app
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {runningApps.map((running) => {
+                    const accent = running.accent || "#38BDF8";
+                    return (
+                      <div
+                        key={`running-${running.pid}`}
+                        className="relative rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.08] flex items-center justify-between gap-2 p-2.5"
+                      >
+                        <button
+                          type="button"
+                          data-nav-item=""
+                          onClick={() => onFocusRunningApp?.(running)}
+                          className="tv-pill-btn flex-1 min-w-0 flex items-center gap-3 text-left rounded-xl p-1.5 cursor-pointer"
+                        >
+                          <div
+                            className="w-10 h-10 rounded-xl flex items-center justify-center border border-white/25 shrink-0"
+                            style={{ backgroundColor: `${accent}36` }}
+                          >
+                            <AppIcon
+                              icon={running.icon}
+                              className="w-6 h-6 text-white"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-semibold text-white truncate">
+                              {running.name}
+                            </div>
+                            <div className="text-[11px] text-emerald-200/85 truncate">
+                              Attiva · Riprendi
+                            </div>
+                          </div>
+                        </button>
+                        {onCloseRunningApp && (
+                          <button
+                            type="button"
+                            data-nav-item=""
+                            aria-label={`Chiudi ${running.name}`}
+                            onClick={() => onCloseRunningApp(running)}
+                            className="tv-pill-btn w-8 h-8 rounded-full bg-rose-500/20 hover:bg-rose-500/40 border border-rose-400/40 text-rose-100 text-xs font-bold flex items-center justify-center cursor-pointer shrink-0"
+                            title="Chiudi processo"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {/* Recenti & Attivi Strip */}
             {recentResolved.length > 0 && (
               <section aria-label="Recenti e Attivi">

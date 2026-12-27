@@ -115,6 +115,10 @@ fn default_ram_watchdog_threshold() -> u8 {
     85
 }
 
+fn default_ui_zoom() -> u16 {
+    100
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppSettings {
     #[serde(default = "default_wallpaper_preset")]
@@ -237,6 +241,14 @@ pub struct AppSettings {
     pub ram_watchdog_enabled: bool,
     #[serde(default = "default_ram_watchdog_threshold")]
     pub ram_watchdog_threshold: u8,
+
+    // v1.1 Living Room OS: UI Zoom, Crash/Alt+F4 Keep-Alive & Global Shortcuts
+    #[serde(default = "default_ui_zoom")]
+    pub ui_zoom: u16,
+    #[serde(default = "default_true")]
+    pub keep_alive_on_close: bool,
+    #[serde(default = "default_true")]
+    pub global_shortcuts_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -313,6 +325,9 @@ impl Default for AppSettings {
             onboarding_completed: false,
             ram_watchdog_enabled: true,
             ram_watchdog_threshold: default_ram_watchdog_threshold(),
+            ui_zoom: default_ui_zoom(),
+            keep_alive_on_close: true,
+            global_shortcuts_enabled: true,
         }
     }
 }
@@ -457,6 +472,7 @@ pub fn sanitize_settings(mut settings: AppSettings) -> Result<AppSettings, Strin
 
     settings.ui_sounds_volume = settings.ui_sounds_volume.min(100);
     settings.ram_watchdog_threshold = settings.ram_watchdog_threshold.clamp(60, 95);
+    settings.ui_zoom = settings.ui_zoom.clamp(75, 150);
 
     if !matches!(
         settings.screensaver_style.as_str(),
@@ -989,5 +1005,17 @@ mod tests {
         let redacted = build_settings_backup_json(&clean, None, false).unwrap();
         assert!(!redacted.contains("jf-secret-key"));
         assert!(!redacted.contains("12345678"));
+
+        // v1.1 fields: ui_zoom clamped 75..=150, keep_alive_on_close & global_shortcuts_enabled default true
+        assert_eq!(clean_legacy.ui_zoom, 100);
+        assert!(clean_legacy.keep_alive_on_close);
+        assert!(clean_legacy.global_shortcuts_enabled);
+
+        let mut z = AppSettings::default();
+        z.ui_zoom = 250;
+        assert_eq!(sanitize_settings(z).unwrap().ui_zoom, 150);
+        let mut z_low = AppSettings::default();
+        z_low.ui_zoom = 20;
+        assert_eq!(sanitize_settings(z_low).unwrap().ui_zoom, 75);
     }
 }

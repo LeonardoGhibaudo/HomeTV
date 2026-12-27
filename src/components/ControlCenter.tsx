@@ -16,6 +16,7 @@ import {
   LanInfo,
   PowerAction,
   RemoteServerStatus,
+  RunningAppEntry,
   SystemInsights,
   SystemStatus,
 } from "../types";
@@ -28,7 +29,10 @@ export interface ControlCenterProps {
   insights: SystemInsights | null;
   insightsLoading: boolean;
   remoteStatus?: RemoteServerStatus | null;
+  runningApps?: RunningAppEntry[];
   onClose: () => void;
+  onReturnHome?: () => void;
+  onFocusRunningApp?: (entry: RunningAppEntry) => void;
   onRefreshInsights: () => void;
   onToggleFullscreen: () => void;
   onOpenScreenSaver: () => void;
@@ -103,7 +107,10 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
     insights,
     insightsLoading,
     remoteStatus = null,
+    runningApps = [],
     onClose,
+    onReturnHome,
+    onFocusRunningApp,
     onRefreshInsights,
     onToggleFullscreen,
     onOpenScreenSaver,
@@ -251,15 +258,100 @@ export const ControlCenter: React.FC<ControlCenterProps> = React.memo(
                 </p>
               </div>
 
-              <button
-                type="button"
-                data-nav-item=""
-                aria-label="Chiudi Centro di Controllo"
-                onClick={onClose}
-                className="tv-pill-btn liquid-glass-pill px-3 py-1.5 rounded-full text-xs font-medium text-white/85 hover:text-white cursor-pointer shrink-0"
-              >
-                Esc / Chiudi
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onReturnHome && (
+                  <button
+                    type="button"
+                    data-nav-item=""
+                    aria-label="Torna alla Home"
+                    onClick={onReturnHome}
+                    className="tv-pill-btn liquid-glass-pill px-2.5 py-1.5 rounded-full text-xs font-semibold text-sky-200 border-sky-400/35 hover:text-white cursor-pointer"
+                  >
+                    ⌂ Home
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-nav-item=""
+                  aria-label="Chiudi Centro di Controllo"
+                  onClick={onClose}
+                  className="tv-pill-btn liquid-glass-pill px-3 py-1.5 rounded-full text-xs font-medium text-white/85 hover:text-white cursor-pointer"
+                >
+                  Esc
+                </button>
+              </div>
+            </div>
+
+            {/* Active Running App Banner (Global Overlay Return-to-App) */}
+            {runningApps.length > 0 && onFocusRunningApp && (
+              <div className="rounded-2xl bg-emerald-500/12 border border-emerald-400/35 p-3 flex items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-200">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    App attiva · Controllo Globale
+                  </div>
+                  <div className="text-sm font-semibold text-white truncate mt-0.5">
+                    {runningApps[0].name}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-nav-item=""
+                  onClick={() => onFocusRunningApp(runningApps[0])}
+                  className="tv-pill-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-300/45 text-emerald-50 cursor-pointer shrink-0"
+                >
+                  Riprendi
+                </button>
+              </div>
+            )}
+
+            {/* Quick UI Zoom Pill */}
+            <div className="rounded-2xl bg-white/[0.05] border border-white/12 px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-white">Zoom Interfaccia</div>
+                <div className="text-[10px] text-white/50">Ctrl + / - / 0</div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-nav-item=""
+                  aria-label="Riduci zoom interfaccia"
+                  onClick={() =>
+                    onChangeSettings({
+                      ...settings,
+                      ui_zoom: Math.max(75, settings.ui_zoom - 5),
+                    })
+                  }
+                  className="tv-pill-btn w-7 h-7 rounded-full bg-white/12 hover:bg-white/22 text-white text-xs font-bold cursor-pointer"
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  data-nav-item=""
+                  aria-label="Reimposta zoom al 100%"
+                  onClick={() =>
+                    onChangeSettings({ ...settings, ui_zoom: 100 })
+                  }
+                  className="tv-pill-btn px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono font-semibold text-white cursor-pointer"
+                >
+                  {settings.ui_zoom}%
+                </button>
+                <button
+                  type="button"
+                  data-nav-item=""
+                  aria-label="Aumenta zoom interfaccia"
+                  onClick={() =>
+                    onChangeSettings({
+                      ...settings,
+                      ui_zoom: Math.min(150, settings.ui_zoom + 5),
+                    })
+                  }
+                  className="tv-pill-btn w-7 h-7 rounded-full bg-white/12 hover:bg-white/22 text-white text-xs font-bold cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
             </div>
 
             {/* Quick Control Tiles */}

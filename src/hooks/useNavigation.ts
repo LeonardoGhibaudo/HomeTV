@@ -33,6 +33,10 @@ export interface UseNavigationOptions {
   onToggleFullscreen: () => void;
   onDismissScreenSaver?: () => void;
   onGamepadActivity?: () => void;
+  onReturnHome?: () => void;
+  onVolumeDelta?: (delta: number) => void;
+  onToggleMute?: () => void;
+  onZoomDelta?: (delta: number | "reset") => void;
 }
 
 export interface UseNavigationResult {
@@ -77,9 +81,50 @@ function isRangeInputElement(el: Element | null): boolean {
   return el instanceof HTMLInputElement && el.type === "range";
 }
 
+function adjustRangeInput(el: HTMLInputElement, sign: -1 | 1): void {
+  const min = Number(el.min === "" ? 0 : el.min);
+  const max = Number(el.max === "" ? 100 : el.max);
+  const step = Number(el.step === "" || el.step === "any" ? 1 : el.step) || 1;
+  const current = Number(el.value);
+  const next = Math.min(max, Math.max(min, current + sign * step));
+  if (next === current) return;
+
+  // Use native value setter so React controlled <input type="range"> detects the change
+  const nativeSetter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    "value"
+  )?.set;
+  if (nativeSetter) {
+    nativeSetter.call(el, String(next));
+  } else {
+    el.value = String(next);
+  }
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function cycleOverlayTab(overlay: HTMLElement | null, delta: -1 | 1): boolean {
+  if (!overlay) return false;
+  const tabs = Array.from(
+    overlay.querySelectorAll<HTMLElement>("[data-nav-tab], [role='tab']")
+  ).filter((el) => el.getClientRects().length > 0 && !(el as HTMLButtonElement).disabled);
+  if (tabs.length < 2) return false;
+
+  let activeIdx = tabs.findIndex(
+    (t) =>
+      t.getAttribute("aria-selected") === "true" ||
+      t.getAttribute("data-active") === "true"
+  );
+  if (activeIdx === -1) activeIdx = 0;
+  const nextIdx = (activeIdx + delta + tabs.length) % tabs.length;
+  tabs[nextIdx].focus({ preventScroll: false });
+  tabs[nextIdx].click();
+  return true;
+}
+
 function getOverlayNavItems(overlay: HTMLElement): HTMLElement[] {
   const tagged = Array.from(
-    overlay.querySelectorAll<HTMLElement>("[data-nav-item]")
+    overlay.querySelectorAll<HTMLElement>("[data-nav-item], [data-nav-tab]")
   ).filter((el) => {
     if ((el as HTMLButtonElement).disabled) return false;
     if (el.getAttribute("aria-disabled") === "true") return false;
@@ -171,6 +216,20 @@ function moveOverlayFocus(overlay: HTMLElement | null, dir: NavDirection): void 
   if (bestItem) {
     bestItem.focus({ preventScroll: false });
     bestItem.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return;
+  }
+
+  // Fallback sequential navigation when spatial raycast has no hit in the requested direction
+  if (currentIdx !== -1 && items.length > 1) {
+    if (dir === "down" || dir === "right") {
+      const next = items[(currentIdx + 1) % items.length];
+      next.focus({ preventScroll: false });
+      next.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else if (dir === "up" || dir === "left") {
+      const prev = items[(currentIdx - 1 + items.length) % items.length];
+      prev.focus({ preventScroll: false });
+      prev.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }
 }
 
@@ -203,6 +262,10 @@ export function useNavigation({
   onToggleFullscreen,
   onDismissScreenSaver,
   onGamepadActivity,
+  onReturnHome,
+  onVolumeDelta,
+  onToggleMute,
+  onZoomDelta,
 }: UseNavigationOptions): UseNavigationResult {
   const [gamepadName, setGamepadName] = useState<string | null>(null);
   const onGamepadActivityRef = useRef(onGamepadActivity);
@@ -234,6 +297,10 @@ export function useNavigation({
     onDeleteFocused,
     onToggleFullscreen,
     onDismissScreenSaver,
+    onReturnHome,
+    onVolumeDelta,
+    onToggleMute,
+    onZoomDelta,
   });
 
   stateRef.current = {
@@ -261,6 +328,10 @@ export function useNavigation({
     onDeleteFocused,
     onToggleFullscreen,
     onDismissScreenSaver,
+    onReturnHome,
+    onVolumeDelta,
+    onToggleMute,
+    onZoomDelta,
   };
 
   const moveLauncherFocus = (direction: NavDirection) => {
@@ -369,6 +440,10 @@ export function useNavigation({
         onOpenScreenSaver: openScreenSaver,
         onDeleteFocused: deleteFocused,
         onToggleFullscreen: toggleFs,
+        onReturnHome: returnHome,
+        onVolumeDelta: volumeDelta,
+        onToggleMute: toggleMute,
+        onZoomDelta: zoomDelta,
       } = stateRef.current;
 
       // F11 fullscreen toggle remains active across all surfaces
@@ -386,6 +461,74 @@ export function useNavigation({
 
       // 2. ScreenSaver handles its own capture-phase dismiss; never leak to launcher
       if (surface === "screensaver") {
+        return;
+      }
+
+      // Global UI Zoom shortcuts: Ctrl/Cmd + (+ / = / - / 0)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && zoomDelta) {
+        if (e.key === "+" || e.key === "=") {
+          e.preventDefault();
+          zoomDelta(5);
+          return;
+        }
+        if (e.key === "-") {
+          e.preventDefault();
+          zoomDelta(-5);
+          return;
+        }
+        if (e.key === "0") {
+          e.preventDefault();
+          zoomDelta("reset");
+          return;
+        }
+      }
+
+      // Global Volume shortcuts (hardware media keys & Ctrl+Alt+Up/Down/M) across all active surfaces
+      if (volumeDelta && toggleMute) {
+        if (
+          e.key === "AudioVolumeUp" ||
+          (e.ctrlKey && e.altKey && e.key === "ArrowUp")
+        ) {
+          e.preventDefault();
+          volumeDelta(5);
+          return;
+        }
+        if (
+          e.key === "AudioVolumeDown" ||
+          (e.ctrlKey && e.altKey && e.key === "ArrowDown")
+        ) {
+          e.preventDefault();
+          volumeDelta(-5);
+          return;
+        }
+        if (
+          e.key === "AudioVolumeMute" ||
+          (e.ctrlKey && e.altKey && e.key.toLowerCase() === "m")
+        ) {
+          e.preventDefault();
+          toggleMute();
+          return;
+        }
+      }
+
+      // Global Return-to-Home shortcuts: Alt+Home, Alt+H, F9 (Control Center), F10 (App Switcher)
+      if (e.key === "F9") {
+        e.preventDefault();
+        openControlCenter();
+        return;
+      }
+      if (e.key === "F10") {
+        e.preventDefault();
+        openSearch();
+        return;
+      }
+      if (
+        returnHome &&
+        ((e.altKey && (e.key === "Home" || e.key.toLowerCase() === "h")) ||
+          (!isEditableTarget(e.target) && e.key === "Home"))
+      ) {
+        e.preventDefault();
+        returnHome();
         return;
       }
 
@@ -432,20 +575,17 @@ export function useNavigation({
           return;
         }
 
-        if (
-          surface === "casaos" ||
-          surface === "control_center" ||
-          surface === "switcher"
-        ) {
-          const targetOverlay =
-            surface === "casaos"
-              ? (casaosOverlayRef?.current ?? overlayRef?.current ?? null)
-              : (overlayRef?.current ?? null);
-          const activeEl = document.activeElement;
-          const textInput = isTextInputElement(activeEl);
-          const rangeInput = isRangeInputElement(activeEl);
+        // Universal keyboard arrow navigation across ALL overlays & modals (including SettingsModal, AddAppModal, OnboardingWizard)
+        const targetOverlay =
+          surface === "casaos"
+            ? (casaosOverlayRef?.current ?? overlayRef?.current ?? null)
+            : (overlayRef?.current ?? null);
+        const activeEl = document.activeElement;
+        const textInput = isTextInputElement(activeEl);
+        const rangeInput = isRangeInputElement(activeEl);
 
-          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          if (!textInput || activeEl?.tagName === "INPUT") {
             e.preventDefault();
             moveOverlayFocus(
               targetOverlay,
@@ -453,18 +593,26 @@ export function useNavigation({
             );
             return;
           }
-          if (
-            !textInput &&
-            !rangeInput &&
-            (e.key === "ArrowLeft" || e.key === "ArrowRight")
-          ) {
-            e.preventDefault();
-            moveOverlayFocus(
-              targetOverlay,
-              e.key === "ArrowLeft" ? "left" : "right"
-            );
-            return;
-          }
+        }
+        if (rangeInput && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+          e.preventDefault();
+          adjustRangeInput(
+            activeEl as HTMLInputElement,
+            e.key === "ArrowRight" ? 1 : -1
+          );
+          return;
+        }
+        if (
+          !textInput &&
+          !rangeInput &&
+          (e.key === "ArrowLeft" || e.key === "ArrowRight")
+        ) {
+          e.preventDefault();
+          moveOverlayFocus(
+            targetOverlay,
+            e.key === "ArrowLeft" ? "left" : "right"
+          );
+          return;
         }
         return;
       }
@@ -557,6 +705,27 @@ export function useNavigation({
           e.preventDefault();
           openScreenSaver();
           break;
+        case "PageUp":
+        case "]":
+          if (volumeDelta) {
+            e.preventDefault();
+            volumeDelta(5);
+          }
+          break;
+        case "PageDown":
+        case "[":
+          if (volumeDelta) {
+            e.preventDefault();
+            volumeDelta(-5);
+          }
+          break;
+        case "m":
+        case "M":
+          if (toggleMute) {
+            e.preventDefault();
+            toggleMute();
+          }
+          break;
       }
     };
 
@@ -573,7 +742,11 @@ export function useNavigation({
     let prevB = false;
     let prevX = false;
     let prevY = false;
+    let prevLB = false;
+    let prevRB = false;
+    let prevBack = false;
     let prevStart = false;
+    let prevGuide = false;
     let prevAnyWake = false;
     let lastGamepadActivityAt = 0;
 
@@ -623,20 +796,30 @@ export function useNavigation({
         onCloseCasaos: closeCasaos,
         onOpenControlCenter: openControlCenter,
         onDismissScreenSaver: dismissScreenSaver,
+        onReturnHome: returnHome,
+        onVolumeDelta: volumeDelta,
       } = stateRef.current;
 
       const aPressed = Boolean(pad.buttons[0]?.pressed);
       const bPressed = Boolean(pad.buttons[1]?.pressed);
       const xPressed = Boolean(pad.buttons[2]?.pressed);
       const yPressed = Boolean(pad.buttons[3]?.pressed);
+      const lbPressed = Boolean(pad.buttons[4]?.pressed);
+      const rbPressed = Boolean(pad.buttons[5]?.pressed);
+      const backPressed = Boolean(pad.buttons[8]?.pressed);
       const startPressed = Boolean(pad.buttons[9]?.pressed);
+      const guidePressed = Boolean(pad.buttons[16]?.pressed);
       const dir = readDirection(pad);
       const anyActive =
         aPressed ||
         bPressed ||
         xPressed ||
         yPressed ||
+        lbPressed ||
+        rbPressed ||
+        backPressed ||
         startPressed ||
+        guidePressed ||
         dir !== null ||
         pad.buttons.some((b) => Boolean(b?.pressed));
 
@@ -704,7 +887,17 @@ export function useNavigation({
             ? (casaosOverlayRef?.current ?? overlayRef?.current ?? null)
             : (overlayRef?.current ?? null);
 
-        if (bPressed && !prevB) {
+        if (
+          (backPressed && !prevBack) ||
+          (guidePressed && !prevGuide)
+        ) {
+          setInputModality("key");
+          if (returnHome) {
+            returnHome();
+          } else {
+            escape();
+          }
+        } else if (bPressed && !prevB) {
           setInputModality("key");
           if (surface === "casaos" && closeCasaos) {
             closeCasaos();
@@ -718,6 +911,16 @@ export function useNavigation({
         ) {
           setInputModality("key");
           escape();
+        } else if (lbPressed && !prevLB) {
+          setInputModality("key");
+          if (!cycleOverlayTab(overlay, -1) && volumeDelta) {
+            volumeDelta(-5);
+          }
+        } else if (rbPressed && !prevRB) {
+          setInputModality("key");
+          if (!cycleOverlayTab(overlay, 1) && volumeDelta) {
+            volumeDelta(5);
+          }
         } else if (aPressed && !prevA) {
           setInputModality("key");
           if (overlay) {
@@ -736,12 +939,26 @@ export function useNavigation({
 
         if (dir) {
           setInputModality("key");
+          const stepAction = () => {
+            const activeEl = document.activeElement;
+            if (
+              isRangeInputElement(activeEl) &&
+              (dir === "left" || dir === "right")
+            ) {
+              adjustRangeInput(
+                activeEl as HTMLInputElement,
+                dir === "right" ? 1 : -1
+              );
+            } else {
+              moveOverlayFocus(overlay, dir);
+            }
+          };
           if (dir !== lastDir) {
-            moveOverlayFocus(overlay, dir);
+            stepAction();
             lastDir = dir;
             nextRepeatAt = now + INITIAL_REPEAT_MS;
           } else if (now >= nextRepeatAt) {
-            moveOverlayFocus(overlay, dir);
+            stepAction();
             nextRepeatAt = now + REPEAT_INTERVAL_MS;
           }
         } else {
@@ -752,12 +969,28 @@ export function useNavigation({
         prevB = bPressed;
         prevX = xPressed;
         prevY = yPressed;
+        prevLB = lbPressed;
+        prevRB = rbPressed;
+        prevBack = backPressed;
         prevStart = startPressed;
+        prevGuide = guidePressed;
         rafId = requestAnimationFrame(poll);
         return;
       }
 
       // Main Launcher surface
+      if ((backPressed && !prevBack) || (guidePressed && !prevGuide)) {
+        setInputModality("key");
+        returnHome?.();
+      }
+      if (lbPressed && !prevLB) {
+        setInputModality("key");
+        volumeDelta?.(-5);
+      }
+      if (rbPressed && !prevRB) {
+        setInputModality("key");
+        volumeDelta?.(5);
+      }
       if (bPressed && !prevB) {
         setInputModality("key");
         escape();
@@ -797,7 +1030,11 @@ export function useNavigation({
       prevB = bPressed;
       prevX = xPressed;
       prevY = yPressed;
+      prevLB = lbPressed;
+      prevRB = rbPressed;
+      prevBack = backPressed;
       prevStart = startPressed;
+      prevGuide = guidePressed;
 
       rafId = requestAnimationFrame(poll);
     };

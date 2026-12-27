@@ -2,9 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import {
   exportSettingsBackup,
+  getDesktopIntegrationStatus,
   getJellyfinShelf,
   importSettingsBackup,
+  installDesktopIntegration,
   normalizeCasaosHost,
+  quitHomeTv,
   runSystemDiagnostics,
   testCasaosConnection,
 } from "../lib/tauri";
@@ -18,6 +21,7 @@ import {
   CasaConnectionTestResult,
   ClockStyle,
   DEFAULT_SETTINGS,
+  DesktopIntegrationStatus,
   DiagnosticCheck,
   GlassQuality,
   GridColumnsMode,
@@ -297,6 +301,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [confirmUpdate, setConfirmUpdate] = useState(false);
   const [jellyfinTestMsg, setJellyfinTestMsg] = useState<string | null>(null);
   const [testingJellyfin, setTestingJellyfin] = useState(false);
+  const [desktopStatus, setDesktopStatus] =
+    useState<DesktopIntegrationStatus | null>(null);
+  const [desktopInstalling, setDesktopInstalling] = useState(false);
+  const [desktopNotice, setDesktopNotice] = useState<string | null>(null);
+  const [confirmQuit, setConfirmQuit] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== "system") return;
+    setConfirmQuit(false);
+    void getDesktopIntegrationStatus()
+      .then(setDesktopStatus)
+      .catch(() => {});
+  }, [isOpen, activeTab]);
   const [urlInput, setUrlInput] = useState(
     settings.custom_wallpaper_url?.startsWith("http")
       ? settings.custom_wallpaper_url
@@ -800,6 +817,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 role="tab"
                 type="button"
                 data-nav-item
+                data-nav-tab
                 aria-selected={active}
                 onClick={() => setActiveTab(tab.id)}
                 className={`tv-pill-btn py-2 px-2.5 rounded-xl text-xs sm:text-[13px] font-medium cursor-pointer truncate ${
@@ -1063,6 +1081,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     disabled={!settings.animations_enabled}
                     onToggle={(v) => update({ launch_transition: v })}
                   />
+                </div>
+
+                {/* UI Zoom Control (v1.1) */}
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
+                    Zoom Interfaccia (Scala TV)
+                  </h3>
+                  <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-medium text-white">
+                          Scala globale HomeTV
+                        </div>
+                        <div className="text-xs text-white/55">
+                          Adatta dimensioni di testi, icone e card alla distanza dal divano (Ctrl + / − / 0)
+                        </div>
+                      </div>
+                      <span className="font-mono text-sm font-semibold text-sky-300 shrink-0">
+                        {settings.ui_zoom}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      data-nav-item
+                      min={75}
+                      max={150}
+                      step={5}
+                      value={settings.ui_zoom}
+                      onChange={(e) =>
+                        update({ ui_zoom: Number(e.target.value) })
+                      }
+                      aria-label="Zoom interfaccia HomeTV"
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      {[85, 100, 115, 125, 140].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          data-nav-item
+                          onClick={() => update({ ui_zoom: preset })}
+                          className={`tv-pill-btn px-3 py-1 rounded-xl text-xs font-mono font-medium cursor-pointer ${
+                            settings.ui_zoom === preset
+                              ? "tv-active-light"
+                              : "bg-white/10 text-white/75 hover:text-white"
+                          }`}
+                        >
+                          {preset}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 {/* Liquid Glass Quality */}
@@ -1862,8 +1932,164 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* TAB 5: APP & SISTEMA */}
             {activeTab === "system" && (
               <>
-                {/* 0. Apple tvOS Software Update (GitHub Releases AppImage Self-Updater) */}
+                {/* v1.1 Resilience (Alt+F4 / Crash Auto-Restart) & Global Openbox Shortcuts */}
                 <div className="space-y-2.5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
+                    Resilienza (Crash / Alt+F4) &amp; Shortcut Globali X11/Openbox
+                  </h3>
+
+                  <ToggleRow
+                    label="Proteggi da chiusura accidentale (Alt+F4)"
+                    description="Impedisce che Alt+F4 chiuda il launcher e ti riporta istantaneamente alla Home"
+                    checked={settings.keep_alive_on_close}
+                    onToggle={(v) => update({ keep_alive_on_close: v })}
+                  />
+
+                  <div className="rounded-2xl bg-white/[0.04] border border-white/12 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-semibold text-white">
+                          Watchdog Auto-Restart &amp; Shortcut Globali Openbox
+                        </div>
+                        <div className="text-xs text-white/60 mt-0.5">
+                          {desktopStatus?.summary ||
+                            "Configura lo script di auto-riavvio su crash e le scorciatoie globali sopra YouTube, Jellyfin e app kiosk."}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-nav-item
+                        disabled={desktopInstalling}
+                        onClick={async () => {
+                          setDesktopInstalling(true);
+                          setDesktopNotice(null);
+                          try {
+                            const res = await installDesktopIntegration();
+                            setDesktopStatus(res.status);
+                            setDesktopNotice(res.message);
+                          } catch (err) {
+                            setDesktopNotice(
+                              err instanceof Error ? err.message : String(err)
+                            );
+                          } finally {
+                            setDesktopInstalling(false);
+                          }
+                        }}
+                        className="tv-pill-btn tv-active-light px-4 py-2 rounded-full text-xs font-semibold cursor-pointer shrink-0 disabled:opacity-55"
+                      >
+                        {desktopInstalling
+                          ? "Installazione..."
+                          : desktopStatus?.openbox_shortcuts_installed &&
+                              desktopStatus?.watchdog_installed
+                            ? "Aggiorna integrazione Linux"
+                            : "Installa Shortcut Globali & Watchdog"}
+                      </button>
+                    </div>
+
+                    {desktopStatus && (
+                      <div className="flex flex-wrap gap-1.5 text-[11px]">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full border ${
+                            desktopStatus.watchdog_installed
+                              ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-100"
+                              : "bg-white/8 border-white/15 text-white/65"
+                          }`}
+                        >
+                          Watchdog:{" "}
+                          {desktopStatus.watchdog_installed
+                            ? "Attivo"
+                            : "Non installato"}
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full border ${
+                            desktopStatus.openbox_shortcuts_installed
+                              ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-100"
+                              : "bg-white/8 border-white/15 text-white/65"
+                          }`}
+                        >
+                          Openbox rc.xml:{" "}
+                          {desktopStatus.openbox_shortcuts_installed
+                            ? "Configurato"
+                            : "Da installare"}
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-full bg-white/8 border border-white/15 text-white/75 font-mono">
+                          Local IPC: 127.0.0.1:{desktopStatus.local_control_port}
+                        </span>
+                      </div>
+                    )}
+
+                    {desktopNotice && (
+                      <div className="text-xs text-sky-200 bg-sky-500/12 border border-sky-400/30 rounded-xl px-3 py-2">
+                        {desktopNotice}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-white/70 pt-1">
+                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex items-center justify-between gap-2">
+                        <span>Torna alla Home</span>
+                        <kbd className="font-mono text-white/95">
+                          Super+H · Alt+Home · Home
+                        </kbd>
+                      </div>
+                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex items-center justify-between gap-2">
+                        <span>Centro Controllo Globale</span>
+                        <kbd className="font-mono text-white/95">
+                          Super+C · F9 · Guide
+                        </kbd>
+                      </div>
+                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex items-center justify-between gap-2">
+                        <span>App Switcher Globale</span>
+                        <kbd className="font-mono text-white/95">
+                          Super+Tab · F10
+                        </kbd>
+                      </div>
+                      <div className="rounded-xl bg-black/25 border border-white/8 px-3 py-1.5 flex items-center justify-between gap-2">
+                        <span>Volume &amp; Muto</span>
+                        <kbd className="font-mono text-white/95">
+                          Vol± · Ctrl+Alt+↑/↓/M · LB/RB
+                        </kbd>
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-white/55">
+                        Uscita intenzionale (disattiva il riavvio automatico del watchdog)
+                      </span>
+                      {!confirmQuit ? (
+                        <button
+                          type="button"
+                          data-nav-item
+                          onClick={() => setConfirmQuit(true)}
+                          className="tv-pill-btn px-3.5 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-xs font-medium text-rose-100 cursor-pointer"
+                        >
+                          Esci da HomeTV
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            data-nav-item
+                            onClick={() => setConfirmQuit(false)}
+                            className="tv-pill-btn px-3 py-1.5 rounded-full bg-white/12 text-xs text-white/85 cursor-pointer"
+                          >
+                            Annulla
+                          </button>
+                          <button
+                            type="button"
+                            data-nav-item
+                            onClick={() => void quitHomeTv()}
+                            className="tv-pill-btn px-3.5 py-1.5 rounded-full bg-rose-500/35 border border-rose-300/60 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            Conferma uscita
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 0. Apple tvOS Software Update (GitHub Releases AppImage Self-Updater) */}
+                <div className="space-y-2.5 pt-2 border-t border-white/10">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div>
                       <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
@@ -1897,7 +2123,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-semibold text-white">
                           Versione attuale: v
-                          {updateInfo?.current_version || "1.0.0"}
+                          {updateInfo?.current_version || "1.1.1"}
                         </span>
                         {updateInfo && !updateInfo.update_available && (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-100 text-[11px] font-medium">

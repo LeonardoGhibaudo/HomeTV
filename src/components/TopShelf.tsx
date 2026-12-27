@@ -251,7 +251,7 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
                     : "Aggiunti di recente · Jellyfin"}
                 </span>
               </div>
-              <div className="flex items-stretch gap-3 overflow-x-auto tv-scroll pb-1">
+              <div className="flex items-stretch gap-3 overflow-x-auto tv-scroll pb-1.5 pr-4">
                 {jellyfinItems.map((item) => (
                   <button
                     key={item.id}

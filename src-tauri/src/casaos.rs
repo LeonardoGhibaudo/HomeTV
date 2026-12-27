@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Window};
 
@@ -733,7 +733,7 @@ fn send_https_via_curl(
     let url = format!("{}{}", cfg.server_url(), path);
     let stdin_cfg = build_curl_stdin_config(&url, method, headers, body)?;
 
-    let mut child = Command::new(curl_bin)
+    let mut child = crate::system::system_command(curl_bin)
         .args(["-sS", "-i", "--http1.1", "--max-time", "4", "-K", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2536,7 +2536,7 @@ pub fn launch_casaos_ui_for_window(window: Window, state: &AppState) -> Result<S
         );
     };
 
-    Command::new(opener_path)
+    crate::system::system_command(opener_path)
         .arg(&url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

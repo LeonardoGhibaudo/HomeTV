@@ -1,6 +1,7 @@
+use crate::system::system_curl;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -74,7 +75,7 @@ pub fn normalize_jellyfin_base_url(raw: &str) -> String {
 }
 
 fn curl_jellyfin_json(url: &str, api_key: &str) -> Result<Value, String> {
-    let mut cmd = Command::new("curl");
+    let mut cmd = system_curl();
     cmd.args([
         "-fsSL",
         "--connect-timeout",

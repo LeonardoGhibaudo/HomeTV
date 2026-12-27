@@ -5,7 +5,9 @@ mod desktop;
 mod hardware;
 mod jellyfin;
 mod launcher;
+mod overlay;
 mod remote;
+mod resilience;
 mod settings;
 mod system;
 mod telemetry;
@@ -36,12 +38,22 @@ use hardware::{
     LanInfo, PowerAction, PowerActionResult,
 };
 use jellyfin::{fetch_jellyfin_shelf_blocking, JellyfinShelfData};
-use launcher::launch_app_entry_with_exit;
+use launcher::launch_app_entry_tracked;
+use overlay::{
+    close_running_app_blocking, focus_running_app_blocking, spawn_linux_global_gamepad_watcher,
+    spawn_local_control_server, GlobalActionEvent, RunningAppEntry,
+};
 use remote::RemoteServerStatus;
+use resilience::{
+    clear_clean_exit_sentinel, get_desktop_integration_status_blocking,
+    install_desktop_integration_blocking, write_clean_exit_sentinel, DesktopIntegrationResult,
+    DesktopIntegrationStatus,
+};
 use settings::{
     build_settings_backup_json, load_or_init_settings, parse_settings_backup_json,
     save_settings_to_path, AppSettings, SettingsBackupImportResult,
 };
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use system::{probe_system_status_for_host, AppState, InstallerCapabilities, SystemStatus};
@@ -104,8 +116,19 @@ fn launch_app(
 ) -> Result<String, String> {
     let app_id = entry.id.clone();
     let app_name = entry.name.clone();
-    launch_app_entry_with_exit(&entry, state.kiosk_browser(), move |elapsed| {
+    let app_icon = entry.icon.clone();
+    let app_accent = entry.accent.clone();
+    let registry = Arc::clone(&state.running_apps);
+    let registry_on_exit = Arc::clone(&state.running_apps);
+
+    // Lower always-on-top so the newly launched kiosk/native app sits cleanly in front
+    let _ = window.set_always_on_top(false);
+
+    let (pid, msg) = launch_app_entry_tracked(&entry, state.kiosk_browser(), move |pid, elapsed| {
+        registry_on_exit.unregister(pid);
         if elapsed >= Duration::from_millis(500) {
+            let _ = window.unminimize();
+            let _ = window.show();
             let _ = window.set_focus();
         }
         let _ = window.emit(
@@ -113,10 +136,14 @@ fn launch_app(
             serde_json::json!({
                 "appId": app_id,
                 "name": app_name,
+                "pid": pid,
                 "elapsedMs": elapsed.as_millis() as u64,
             }),
         );
-    })
+    })?;
+
+    registry.register(pid, entry.id, entry.name, app_icon, app_accent);
+    Ok(msg)
 }
 
 #[tauri::command]
@@ -476,6 +503,8 @@ async fn install_update(
 
     // Exit cleanly shortly after returning so the detached restarter launches the new AppImage on DISPLAY=:0
     if result.restarting {
+        state.allow_exit.store(true, Ordering::SeqCst);
+        write_clean_exit_sentinel();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(350));
             app.exit(0);
@@ -516,6 +545,7 @@ async fn set_audio_sink(sink_name: String) -> Result<AudioState, String> {
 #[tauri::command]
 async fn perform_power_action(
     app: AppHandle,
+    state: State<'_, Arc<AppState>>,
     action: PowerAction,
 ) -> Result<PowerActionResult, String> {
     let result = tauri::async_runtime::spawn_blocking(move || perform_power_action_blocking(action))
@@ -523,6 +553,8 @@ async fn perform_power_action(
         .map_err(|e| format!("Errore comando alimentazione: {e}"))??;
 
     if result.exiting_app {
+        state.allow_exit.store(true, Ordering::SeqCst);
+        write_clean_exit_sentinel();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(350));
             app.exit(0);
@@ -530,6 +562,67 @@ async fn perform_power_action(
     }
 
     Ok(result)
+}
+
+#[tauri::command]
+fn get_running_apps(state: State<'_, Arc<AppState>>) -> Vec<RunningAppEntry> {
+    state.running_apps.list()
+}
+
+#[tauri::command]
+async fn focus_running_app(
+    window: Window,
+    pid: u32,
+    app_name: Option<String>,
+) -> Result<String, String> {
+    let _ = window.set_always_on_top(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        focus_running_app_blocking(pid, app_name.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Errore cambio finestra: {e}"))?
+}
+
+#[tauri::command]
+async fn close_running_app(
+    state: State<'_, Arc<AppState>>,
+    pid: u32,
+) -> Result<String, String> {
+    let registry = Arc::clone(&state.running_apps);
+    tauri::async_runtime::spawn_blocking(move || close_running_app_blocking(&registry, pid))
+        .await
+        .map_err(|e| format!("Errore chiusura app: {e}"))?
+}
+
+#[tauri::command]
+fn lower_overlay_window(window: Window) -> Result<(), String> {
+    let _ = window.set_always_on_top(false);
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_desktop_integration_status() -> Result<DesktopIntegrationStatus, String> {
+    tauri::async_runtime::spawn_blocking(get_desktop_integration_status_blocking)
+        .await
+        .map_err(|e| format!("Errore controllo integrazione Linux: {e}"))
+}
+
+#[tauri::command]
+async fn install_desktop_integration() -> Result<DesktopIntegrationResult, String> {
+    tauri::async_runtime::spawn_blocking(install_desktop_integration_blocking)
+        .await
+        .map_err(|e| format!("Errore installazione integrazione Linux: {e}"))?
+}
+
+#[tauri::command]
+fn quit_hometv(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state.allow_exit.store(true, Ordering::SeqCst);
+    write_clean_exit_sentinel();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(120));
+        app.exit(0);
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -611,8 +704,26 @@ async fn sync_remote_server(
     .map_err(|e| format!("Errore avvio telecomando LAN: {e}"))
 }
 
+fn dispatch_global_action(handle: &AppHandle, ev: GlobalActionEvent) {
+    if let Some(win) = handle.get_webview_window("main") {
+        let should_raise = matches!(
+            ev.action.as_str(),
+            "home" | "control_center" | "switcher" | "volume" | "mute"
+        );
+        if should_raise {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_always_on_top(true);
+            let _ = win.set_focus();
+        }
+        let _ = win.emit("hometv://global-action", ev);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    clear_clean_exit_sentinel();
+
     tauri::Builder::default()
         .setup(|app| {
             let apps_path = resolve_apps_path(app.handle())?;
@@ -621,6 +732,23 @@ pub fn run() {
                 let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
                 load_or_init_settings(&state.settings_path)
             };
+
+            // Always-on loopback-only local control server (127.0.0.1:8766) for global Openbox shortcuts
+            {
+                let handle = app.handle().clone();
+                spawn_local_control_server(move |ev| {
+                    dispatch_global_action(&handle, ev);
+                });
+            }
+
+            // Linux global gamepad Guide/Home combo watcher (works even over Chromium/YouTube/Jellyfin)
+            {
+                let handle = app.handle().clone();
+                spawn_linux_global_gamepad_watcher(move |ev| {
+                    dispatch_global_action(&handle, ev);
+                });
+            }
+
             if initial_settings.remote_enabled {
                 let apps_path_clone = state.apps_path.clone();
                 let handle = app.handle().clone();
@@ -631,6 +759,15 @@ pub fn run() {
                     apps_path_clone,
                     move |cmd| {
                         if let Some(win) = handle.get_webview_window("main") {
+                            if matches!(
+                                cmd.action.as_str(),
+                                "home" | "control_center" | "switcher" | "volume_up" | "volume_down" | "mute"
+                            ) {
+                                let _ = win.unminimize();
+                                let _ = win.show();
+                                let _ = win.set_always_on_top(true);
+                                let _ = win.set_focus();
+                            }
                             let _ = win.emit("hometv://remote-command", cmd);
                         }
                     },
@@ -649,6 +786,31 @@ pub fn run() {
             }
 
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<Arc<AppState>>();
+                if !state.allow_exit.load(Ordering::SeqCst) {
+                    let keep_alive = {
+                        let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+                        load_or_init_settings(&state.settings_path).keep_alive_on_close
+                    };
+                    if keep_alive {
+                        api.prevent_close();
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                        let _ = window.emit(
+                            "hometv://global-action",
+                            GlobalActionEvent {
+                                action: "home".to_string(),
+                                audio: None,
+                                source: Some("close_guard".to_string()),
+                            },
+                        );
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_apps,
@@ -684,7 +846,14 @@ pub fn run() {
             get_lan_info,
             get_jellyfin_shelf,
             get_remote_status,
-            sync_remote_server
+            sync_remote_server,
+            get_running_apps,
+            focus_running_app,
+            close_running_app,
+            lower_overlay_window,
+            get_desktop_integration_status,
+            install_desktop_integration,
+            quit_hometv
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeTV");

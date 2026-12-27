@@ -35,7 +35,11 @@ Many home servers run on repurposed mini-PCs, old laptops, or quiet desktops plu
 - **Custom CasaOS Server Manager** (`H` / StatusBar pill / Control Center): Direct server-managed integration with the CasaOS API through a zero-crate Rust HTTP/HTTPS client (configurable host/IP, port, HTTPS, optional credentials/token). Lists and controls installed CasaOS/Docker apps & containers (**Start / Stop / Restart**), supports **Sort by RAM** to spot heavy containers instantly, displays system services, storage/disk health & usage, network interfaces & mapped ports, and provides quick launch into the CasaOS Web UI — with clean offline/unauthenticated fallbacks.
 - **Cinematic App-Launch Transitions**: Launching an app triggers a smooth Apple tvOS card zoom/expansion transition (`LaunchTransition`) and automatically returns cleanly when the external app closes (`hometv://app-exited`) or regains focus.
 - **3D Parallax & Specular Tilt**: Focused 16:9 Liquid Glass cards respond with subtle `requestAnimationFrame`-driven 3D parallax tilt and diagonal glass specular sheen, all strictly GPU-composited (`transform` & `opacity`).
-- **Hardware-Ready Control Center** (`C` / Gamepad `Start`): Slide-over Apple tvOS Control Center featuring **TV Audio controls** (PulseAudio `pactl` / ALSA `amixer` volume slider, mute, and HDMI/analog output sink switcher), **LAN IP readout**, **Smartphone Web Remote toggle + QR Code**, **2-step safe Power Menu** (*Restart HomeTV*, *Suspend*, *Reboot*, *Power Off*), Liquid Glass tier switching, Screen Saver trigger, and live CPU/RAM/temp/services snapshot.
+- **Hardware-Ready Global Control Center** (`C` / `F9` / `Super+C` / Gamepad `Start` or `Guide`): Slide-over Apple tvOS Control Center that can be raised **globally over running apps (YouTube, Jellyfin, Kodi, etc.)** via Openbox shortcuts or the Xbox Guide button. Features **TV Audio controls** (PulseAudio `pactl` / ALSA `amixer` volume slider, mute, and HDMI/analog output sink switcher), **UI Zoom controls** (`75%–150%`), **Active App Return banner**, **LAN IP readout**, **Smartphone Web Remote toggle + QR Code**, **2-step safe Power Menu**, Liquid Glass tier switching, Screen Saver trigger, and live CPU/RAM/temp/services snapshot.
+- **Global Volume HUD & Cross-App Shortcuts**: Instant floating Liquid Glass Volume slider & mute HUD triggered via media keys, `PageUp`/`PageDown`/`]`/`[`/`M`, `Ctrl+Alt+↑/↓/M`, or Gamepad `LB`/`RB` — works both inside HomeTV and globally over fullscreen kiosk apps via the loopback-only Local Control Server (`127.0.0.1:8766`).
+- **Crash & `Alt+F4` Resilience (Auto-Restart Watchdog)**: Built-in `CloseRequested` guard prevents accidental `Alt+F4` exits (returning cleanly to Home), paired with a 1-click Linux **Auto-Restart Watchdog + Openbox Global Shortcuts** installer in Settings that automatically relaunches HomeTV within 1 second if it ever crashes or is killed.
+- **Global Running Apps Switcher** (`/` · `F10` · `Super+Tab` · `Ctrl/Cmd+K` · Gamepad `X`): Tracks live launched apps with one-click **Resume window** (`wmctrl`/`xdotool`) and **Close (`SIGTERM`)**, alongside Recents, Return-to-Home, and instant search.
+- **100% Universal Keyboard & Gamepad Menu Traversal + UI Zoom**: Every modal, tab, toggle, button, and range slider is navigable via Arrow keys / D-Pad / Left Stick (`←`/`→` adjusts focused sliders, `LB`/`RB` switches modal tabs, `Home`/`Alt+Home`/`Back` returns to Home), with persistent **UI Zoom (`75%–150%`, `Ctrl/Cmd + +/-/0`)** for any TV viewing distance.
 - **LAN Smartphone Web Remote + QR Code**: Opt-in zero-crate Rust HTTP/1.1 server (`0.0.0.0:8765`, optional numeric PIN) serving an Apple TV-style touch D-pad, volume/mute, and quick-action remote to any phone on your Wi-Fi — paired via a scannable pure-TypeScript SVG QR Code.
 - **tvOS Synthetic UI Sounds & 4-Step Onboarding Wizard**: 0-KB Web Audio API acoustic feedback for focus, select, back, launch, and alerts (configurable volume & mute) plus a Liquid Glass first-run setup wizard (replayable anytime from Settings).
 - **Low-RAM Watchdog (~3 GB Servers)**: Automatically monitors memory pressure and displays a discreet Liquid Glass alert banner when RAM exceeds the configured threshold (default 85%), with a one-click shortcut to open **CasaOS Manager sorted by RAM usage**.
@@ -68,12 +72,16 @@ Many home servers run on repurposed mini-PCs, old laptops, or quiet desktops plu
 
 | Action | Keyboard / Remote | Xbox / Gamepad |
 | --- | --- | --- |
-| Navigate 3 zones (Top Bar, Top Shelf, Grid) | `↑` `↓` `←` `→` | D-Pad / Left Stick |
-| Launch / Select | `Enter` / `Space` | `A` |
+| Navigate 3 zones & all modals/sliders | `↑` `↓` `←` `→` | D-Pad / Left Stick |
+| Launch / Select / Toggle | `Enter` / `Space` | `A` |
 | Back / Close overlay or modal | `Esc` | `B` |
+| Return to Home (global & in-app) | `Home` · `Alt+Home` · `Super+H` | `Back` / `Guide` |
+| Open Global Control Center (over any app) | `C` · `F9` · `Super+C` | `Start` / `Guide` |
+| Open Global App Switcher / Search | `/` · `F10` · `Super+Tab` · `Ctrl/Cmd+K` | `X` |
+| Volume Up / Down / Mute (global HUD) | `Vol±` · `PageUp`/`PageDown` · `]`/`[` · `M` · `Ctrl+Alt+↑/↓/M` | `LB` / `RB` (Home) |
+| Switch Modal Tabs | `←` `→` on tabs | `LB` / `RB` |
+| UI Zoom In / Out / Reset (75%–150%) | `Ctrl/Cmd + +` · `-` · `0` | *(via Control Center / Settings)* |
 | Open CasaOS Manager | `H` | *(via Top Bar / Control Center)* |
-| Open Control Center | `C` | `Start` / `Menu` |
-| Open App Switcher / Quick Search | `/` · `F` · `Ctrl/Cmd+K` | `X` |
 | Open Store / Add App | `A` or `+` | `Y` |
 | Open Settings | `S` | *(via Top Bar / Control Center)* |
 | Trigger Idle Screen Saver | `L` | *(via Control Center)* |

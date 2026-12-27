@@ -1,3 +1,4 @@
+use crate::system::system_curl;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::env;
@@ -360,7 +361,7 @@ pub fn check_for_update_blocking(cache: &UpdateCache, force: bool) -> Result<Upd
     let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let ua = format!("HomeTV-Updater/{}", current_app_version());
 
-    let output = Command::new("curl")
+    let output = system_curl()
         .args([
             "-fsSL",
             "--connect-timeout",
@@ -566,7 +567,7 @@ where
     });
 
     // Stream directly to disk with curl (~3 MB RAM footprint, never buffers 80 MB in Rust heap)
-    let mut child = Command::new("curl")
+    let mut child = system_curl()
         .args([
             "-fSL",
             "--connect-timeout",

@@ -235,9 +235,9 @@ pub fn wrap_terminal_command(terminal_bin: &Path, exec_cmd: &str) -> Result<Stri
     Ok(quote_command_parts(&wrapped))
 }
 
-fn spawn_and_reap_with_exit<F>(mut cmd: Command, on_exit: Option<F>) -> Result<(), String>
+fn spawn_and_reap_with_exit<F>(mut cmd: Command, on_exit: Option<F>) -> Result<u32, String>
 where
-    F: FnOnce(Duration) + Send + 'static,
+    F: FnOnce(u32, Duration) + Send + 'static,
 {
     let started_at = Instant::now();
     let mut child = cmd
@@ -246,6 +246,7 @@ where
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("Impossibile avviare il processo: {e}"))?;
+    let pid = child.id();
 
     let mut builder = std::thread::Builder::new().name("hometv-reaper".to_string());
     if on_exit.is_none() {
@@ -255,20 +256,20 @@ where
     let _ = builder.spawn(move || {
         let _ = child.wait();
         if let Some(cb) = on_exit {
-            cb(started_at.elapsed());
+            cb(pid, started_at.elapsed());
         }
     });
 
-    Ok(())
+    Ok(pid)
 }
 
 fn launch_app_entry_inner<F>(
     entry: &AppEntry,
     browser: Option<&BrowserBinary>,
     on_exit: Option<F>,
-) -> Result<String, String>
+) -> Result<(u32, String), String>
 where
-    F: FnOnce(Duration) + Send + 'static,
+    F: FnOnce(u32, Duration) + Send + 'static,
 {
     match entry.app_type {
         AppType::KioskUrl => {
@@ -280,14 +281,14 @@ where
 
             let args =
                 build_kiosk_browser_args(browser.kind, &valid_url, entry.user_agent.as_deref());
-            let mut cmd = Command::new(&browser.path);
+            let mut cmd = crate::system::system_command(&browser.path);
             cmd.args(&args);
 
-            spawn_and_reap_with_exit(cmd, on_exit).map_err(|e| {
+            let pid = spawn_and_reap_with_exit(cmd, on_exit).map_err(|e| {
                 format!("Impossibile avviare il browser ({}): {e}", browser.path.display())
             })?;
 
-            Ok(format!("Avvio di {} in modalità kiosk...", entry.name))
+            Ok((pid, format!("Avvio di {} in modalità kiosk...", entry.name)))
         }
         AppType::Command => {
             let parts = split_command_line(&entry.target);
@@ -295,21 +296,22 @@ where
                 return Err("Comando vuoto.".to_string());
             };
 
-            let mut cmd = Command::new(program);
+            let mut cmd = crate::system::system_command(program);
             cmd.args(args);
-            spawn_and_reap_with_exit(cmd, on_exit)
+            let pid = spawn_and_reap_with_exit(cmd, on_exit)
                 .map_err(|e| format!("Impossibile eseguire '{program}': {e}"))?;
 
-            Ok(format!("Avvio di {}...", entry.name))
+            Ok((pid, format!("Avvio di {}...", entry.name)))
         }
     }
 }
 
 #[allow(dead_code)]
 pub fn launch_app_entry(entry: &AppEntry, browser: Option<&BrowserBinary>) -> Result<String, String> {
-    launch_app_entry_inner(entry, browser, None::<fn(Duration)>)
+    launch_app_entry_inner(entry, browser, None::<fn(u32, Duration)>).map(|(_, msg)| msg)
 }
 
+#[allow(dead_code)]
 pub fn launch_app_entry_with_exit<F>(
     entry: &AppEntry,
     browser: Option<&BrowserBinary>,
@@ -317,6 +319,18 @@ pub fn launch_app_entry_with_exit<F>(
 ) -> Result<String, String>
 where
     F: FnOnce(Duration) + Send + 'static,
+{
+    launch_app_entry_inner(entry, browser, Some(move |_pid, elapsed| on_exit(elapsed)))
+        .map(|(_, msg)| msg)
+}
+
+pub fn launch_app_entry_tracked<F>(
+    entry: &AppEntry,
+    browser: Option<&BrowserBinary>,
+    on_exit: F,
+) -> Result<(u32, String), String>
+where
+    F: FnOnce(u32, Duration) + Send + 'static,
 {
     launch_app_entry_inner(entry, browser, Some(on_exit))
 }

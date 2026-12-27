@@ -2,7 +2,7 @@ use crate::updater::{resolve_appimage_target, spawn_detached_restart};
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::net::UdpSocket;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AudioSink {
@@ -46,7 +46,7 @@ pub struct LanInfo {
 }
 
 fn run_cmd_stdout(bin: &str, args: &[&str]) -> Option<(bool, String)> {
-    let out = Command::new(bin)
+    let out = crate::system::system_command(bin)
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -273,7 +273,7 @@ pub fn perform_power_action_blocking(action: PowerAction) -> Result<PowerActionR
 
             #[cfg(target_os = "linux")]
             {
-                let direct_ok = Command::new("systemctl")
+                let direct_ok = crate::system::system_command("systemctl")
                     .arg(verb)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
@@ -291,7 +291,7 @@ pub fn perform_power_action_blocking(action: PowerAction) -> Result<PowerActionR
                     });
                 }
 
-                let sudo_ok = Command::new("sudo")
+                let sudo_ok = crate::system::system_command("sudo")
                     .args(["-n", "systemctl", verb])
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())

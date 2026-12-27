@@ -1,5 +1,6 @@
 use crate::jellyfin::{JellyfinShelfCache, JELLYFIN_CACHE_TTL};
 use crate::launcher::{find_kiosk_browser, BrowserBinary};
+use crate::overlay::RunningAppRegistry;
 use crate::remote::RemoteServerManager;
 use crate::settings::{format_host_port, normalize_casaos_host, resolve_settings_path};
 use crate::telemetry::{CpuSample, NetSample, SystemInsightsCache, INSIGHTS_CACHE_TTL};
@@ -9,6 +10,7 @@ use std::collections::HashMap;
 use std::env;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -128,6 +130,8 @@ pub struct AppState {
     pub update_cache: Arc<UpdateCache>,
     pub jellyfin_cache: JellyfinShelfCache,
     pub remote_manager: RemoteServerManager,
+    pub running_apps: Arc<RunningAppRegistry>,
+    pub allow_exit: AtomicBool,
 }
 
 impl AppState {
@@ -149,6 +153,8 @@ impl AppState {
             update_cache: Arc::new(UpdateCache::new(UPDATE_CACHE_TTL)),
             jellyfin_cache: JellyfinShelfCache::new(JELLYFIN_CACHE_TTL),
             remote_manager: RemoteServerManager::new(),
+            running_apps: Arc::new(RunningAppRegistry::new()),
+            allow_exit: AtomicBool::new(false),
         }
     }
 
@@ -227,6 +233,20 @@ pub fn find_in_path(binary: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Builds a `std::process::Command` with AppImage library-injection variables removed
+/// (`LD_LIBRARY_PATH`, `LD_PRELOAD`) so host system binaries on Linux/Debian (e.g. `curl`,
+/// `chromium`, `pactl`, `systemctl`, `openbox`) link cleanly against system libraries.
+pub fn system_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    cmd.env_remove("LD_LIBRARY_PATH").env_remove("LD_PRELOAD");
+    cmd
+}
+
+/// Builds a `curl` `Command` sanitized against AppImage `LD_LIBRARY_PATH`/`LD_PRELOAD` conflicts.
+pub fn system_curl() -> std::process::Command {
+    system_command("curl")
 }
 
 pub fn is_effective_root() -> bool {
@@ -616,5 +636,15 @@ mod tests {
 
         state.invalidate_all_caches();
         assert!(state.casaos_dns_cache.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn system_curl_removes_ld_library_path_and_ld_preload() {
+        let cmd = system_curl();
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs
+            .iter()
+            .any(|(k, v)| k == &"LD_LIBRARY_PATH" && v.is_none()));
+        assert!(envs.iter().any(|(k, v)| k == &"LD_PRELOAD" && v.is_none()));
     }
 }

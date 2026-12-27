@@ -19,6 +19,8 @@ import {
   DEFAULT_SETTINGS,
   DesktopAppEntry,
   DesktopImportInput,
+  DesktopIntegrationResult,
+  DesktopIntegrationStatus,
   DiagnosticCheck,
   InstallCatalogInput,
   InstallerCapabilities,
@@ -31,6 +33,7 @@ import {
   PowerActionResult,
   RecentAppEntry,
   RemoteServerStatus,
+  RunningAppEntry,
   SearchBackend,
   SettingsBackup,
   SettingsBackupImportResult,
@@ -1075,6 +1078,15 @@ export function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
       95,
       DEFAULT_SETTINGS.ram_watchdog_threshold
     ),
+    ui_zoom: clampInt(merged.ui_zoom, 75, 150, DEFAULT_SETTINGS.ui_zoom),
+    keep_alive_on_close: asBool(
+      merged.keep_alive_on_close,
+      DEFAULT_SETTINGS.keep_alive_on_close
+    ),
+    global_shortcuts_enabled: asBool(
+      merged.global_shortcuts_enabled,
+      DEFAULT_SETTINGS.global_shortcuts_enabled
+    ),
   };
 }
 
@@ -2056,7 +2068,7 @@ export async function checkForUpdate(force = false): Promise<UpdateInfo> {
   if (isTauriRuntime()) {
     return invoke<UpdateInfo>("check_for_update", { force });
   }
-  const currentVersion = "1.0.0";
+  const currentVersion = "1.1.1";
   const res = await fetch(
     "https://api.github.com/repos/LeonardoGhibaudo/HomeTV/releases/latest",
     {
@@ -2274,4 +2286,96 @@ export async function syncRemoteServer(): Promise<RemoteServerStatus> {
     return invoke<RemoteServerStatus>("sync_remote_server");
   }
   return getRemoteStatus();
+}
+
+let previewRunningApps: RunningAppEntry[] = [
+  {
+    pid: 4120,
+    app_id: "youtube-tv",
+    name: "YouTube TV",
+    icon: "youtube",
+    accent: "#FF2438",
+    started_at_ms: Date.now() - 1000 * 60 * 14,
+  },
+  {
+    pid: 4388,
+    app_id: "jellyfin",
+    name: "Jellyfin",
+    icon: "jellyfin",
+    accent: "#00A4DC",
+    started_at_ms: Date.now() - 1000 * 60 * 42,
+  },
+];
+
+let previewIntegrationInstalled = false;
+
+export async function getRunningApps(): Promise<RunningAppEntry[]> {
+  if (isTauriRuntime()) {
+    return invoke<RunningAppEntry[]>("get_running_apps");
+  }
+  return [...previewRunningApps];
+}
+
+export async function focusRunningApp(
+  pid: number,
+  appName?: string
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("focus_running_app", { pid, appName });
+  }
+  return `Anteprima: ritorno a ${appName || `PID ${pid}`}`;
+}
+
+export async function closeRunningApp(pid: number): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("close_running_app", { pid });
+  }
+  previewRunningApps = previewRunningApps.filter((a) => a.pid !== pid);
+  return "Applicazione chiusa.";
+}
+
+export async function lowerOverlayWindow(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("lower_overlay_window");
+  }
+}
+
+export async function getDesktopIntegrationStatus(): Promise<DesktopIntegrationStatus> {
+  if (isTauriRuntime()) {
+    return invoke<DesktopIntegrationStatus>("get_desktop_integration_status");
+  }
+  return {
+    is_linux: true,
+    openbox_detected: true,
+    openbox_shortcuts_installed: previewIntegrationInstalled,
+    watchdog_installed: previewIntegrationInstalled,
+    autostart_configured: previewIntegrationInstalled,
+    has_wmctrl: true,
+    has_xdotool: true,
+    local_control_port: 8766,
+    watchdog_script_path: "/home/poro/.config/hometv/hometv-watchdog.sh",
+    summary: previewIntegrationInstalled
+      ? "Shortcut globali Openbox e Watchdog auto-restart attivi e pronti."
+      : "Openbox rilevato: premi 'Installa Shortcut Globali & Watchdog' per abilitare scorciatoie sopra le app e auto-riavvio su crash/Alt+F4.",
+  };
+}
+
+export async function installDesktopIntegration(): Promise<DesktopIntegrationResult> {
+  if (isTauriRuntime()) {
+    return invoke<DesktopIntegrationResult>("install_desktop_integration");
+  }
+  previewIntegrationInstalled = true;
+  const status = await getDesktopIntegrationStatus();
+  return {
+    ok: true,
+    status,
+    message:
+      "Watchdog auto-restart installato · Shortcut globali Openbox configurate e ricaricate.",
+  };
+}
+
+export async function quitHomeTv(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("quit_hometv");
+  }
 }
