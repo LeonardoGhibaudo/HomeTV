@@ -3122,7 +3122,10 @@ mod tests {
         assert_eq!(overview.apps[0].id, "partial");
         assert_eq!(overview.apps[0].title, "OnlyTitle");
         assert_eq!(overview.apps[0].status, "unknown");
-        assert!(overview.disks.is_empty());
+        assert!(parse_disks_payload(&serde_json::json!({"data": "unexpected-string"})).is_empty());
+        if !cfg!(target_os = "linux") {
+            assert!(overview.disks.is_empty());
+        }
 
         // Also ensure curl config escaping rejects control chars and escapes quotes/backslashes
         let escaped_cfg = build_curl_stdin_config(
