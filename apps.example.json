@@ -1,0 +1,30 @@
+[
+  {
+    "id": "jellyfin",
+    "name": "Jellyfin",
+    "description": "La tua libreria locale di film, serie TV e musica senza limiti.",
+    "icon": "jellyfin",
+    "type": "kiosk_url",
+    "target": "http://localhost:8096",
+    "accent": "#00A4DC"
+  },
+  {
+    "id": "youtube-tv",
+    "name": "YouTube TV",
+    "description": "Interfaccia Smart TV ottimizzata per telecomando e controller.",
+    "icon": "youtube",
+    "type": "kiosk_url",
+    "target": "https://www.youtube.com/tv",
+    "user_agent": "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36",
+    "accent": "#FF2438"
+  },
+  {
+    "id": "casaos",
+    "name": "CasaOS",
+    "description": "Pannello di controllo del server domestico, Docker e archiviazione.",
+    "icon": "casaos",
+    "type": "kiosk_url",
+    "target": "http://localhost",
+    "accent": "#2496ED"
+  }
+]

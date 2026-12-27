@@ -1,0 +1,72 @@
+name: Release Linux Bundles
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install Linux Tauri v2 system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libxdo-dev \
+            libssl-dev \
+            fuse \
+            libfuse2
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run frontend build & Rust tests
+        run: |
+          npm run build
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri Linux bundles (.AppImage, .deb, .rpm) and publish Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "HomeTV v__VERSION__"
+          releaseBody: |
+            ## HomeTV v__VERSION__ (Linux)
+
+            Launcher desktop in stile **Apple TV (tvOS) + Liquid Glass** per home server Linux con CasaOS.
+
+            ### Download Linux
+            - **`.AppImage`** — eseguibile universale (`chmod +x HomeTV_*_amd64.AppImage && ./HomeTV_*_amd64.AppImage`)
+            - **`.deb`** — pacchetto per Debian / Ubuntu / CasaOS (`sudo apt install ./HomeTV_*_amd64.deb`)
+            - **`.rpm`** — pacchetto per Fedora / RHEL
+          releaseDraft: false
+          prerelease: false
+          args: "--bundles appimage,deb,rpm"

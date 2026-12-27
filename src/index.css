@@ -1,0 +1,324 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --font-display:
+      "SF Pro Display", "Avenir Next", "Urbanist", "Cantarell", "Ubuntu",
+      system-ui, sans-serif;
+    --font-sans:
+      "SF Pro Text", "Avenir Next", "Cantarell", "Ubuntu", system-ui,
+      sans-serif;
+    --font-mono:
+      "SF Mono", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, monospace;
+
+    --glass-bg-top: rgba(255, 255, 255, 0.2);
+    --glass-bg-mid: rgba(255, 255, 255, 0.06);
+    --glass-bg-bot: rgba(255, 255, 255, 0.12);
+    --glass-border: rgba(255, 255, 255, 0.24);
+    --glass-specular: rgba(255, 255, 255, 0.46);
+    --tv-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+    font-family: var(--font-sans);
+  }
+
+  * {
+    box-sizing: border-box;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  input,
+  textarea,
+  select {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #06080f;
+    overflow: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Performance containment helpers for low-RAM / older HTPC GPUs */
+.contain-card {
+  contain: layout style;
+}
+
+.contain-surface {
+  contain: layout style paint;
+}
+
+/* True Apple Liquid Glass — capsules, buttons, pills */
+.liquid-glass-pill {
+  background: linear-gradient(
+    135deg,
+    var(--glass-bg-top) 0%,
+    var(--glass-bg-mid) 52%,
+    var(--glass-bg-bot) 100%
+  );
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 1.5px var(--glass-specular),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.1),
+    0 12px 32px -6px rgba(0, 0, 0, 0.45);
+}
+
+.liquid-glass-modal {
+  background: linear-gradient(
+    145deg,
+    rgba(22, 27, 42, 0.82) 0%,
+    rgba(10, 13, 22, 0.92) 100%
+  );
+  backdrop-filter: blur(32px) saturate(185%);
+  -webkit-backdrop-filter: blur(32px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.4),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08),
+    0 32px 80px -12px rgba(0, 0, 0, 0.85);
+}
+
+/* tvOS 16:9 Liquid Glass App Card — strictly GPU-composited (transform + opacity only) */
+.tv-card {
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+  transition:
+    transform 240ms var(--tv-ease),
+    opacity 220ms ease;
+  will-change: transform, opacity;
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08),
+    0 12px 28px -10px rgba(0, 0, 0, 0.65);
+}
+
+.tv-card-focused {
+  transform: scale3d(1.075, 1.075, 1) translate3d(0, -6px, 0);
+}
+
+/* Static focus ring overlay — animated solely via opacity */
+.tv-card-focus-ring {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.62),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.16),
+    0 24px 52px -12px rgba(0, 0, 0, 0.8),
+    0 0 38px -6px var(--card-glow, rgba(255, 255, 255, 0.42));
+  opacity: 0;
+  transition: opacity 220ms var(--tv-ease);
+  will-change: opacity;
+}
+
+.tv-card-focused .tv-card-focus-ring {
+  opacity: 1;
+}
+
+/* Specular diagonal glass sheen on focused tvOS card */
+.liquid-sheen {
+  background: linear-gradient(
+    125deg,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.08) 28%,
+    transparent 54%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+}
+
+/* Interactive pill button micro-motion — strictly transform + opacity */
+.tv-pill-btn {
+  transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+  transition:
+    transform 180ms var(--tv-ease),
+    opacity 180ms ease;
+  will-change: transform, opacity;
+}
+
+.tv-pill-btn:hover {
+  transform: scale3d(1.03, 1.03, 1) translate3d(0, -1px, 0);
+}
+
+.tv-pill-btn:active {
+  transform: scale3d(0.97, 0.97, 1) translate3d(0, 0, 0);
+}
+
+/* Explicit high-contrast active text states */
+.tv-active-light {
+  background-color: #ffffff;
+  color: #000000 !important;
+}
+
+/* Depth Effect Clock styling */
+.depth-clock-digits {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.97) 0%,
+    rgba(235, 244, 255, 0.84) 58%,
+    rgba(210, 226, 255, 0.46) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 8px 28px rgba(4, 9, 24, 0.42));
+}
+
+/* Hide scrollbars cleanly */
+.tv-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* GPU-composited entrance & splash keyframes (strictly transform + opacity) */
+@keyframes shelfFadeIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-shelf-in {
+  animation: shelfFadeIn 240ms var(--tv-ease) both;
+}
+
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalPanelIn {
+  from {
+    opacity: 0;
+    transform: scale3d(0.96, 0.96, 1) translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+  }
+}
+
+.animate-modal-backdrop {
+  animation: modalBackdropIn 200ms ease-out both;
+}
+
+.animate-modal-panel {
+  animation: modalPanelIn 240ms var(--tv-ease) both;
+}
+
+@keyframes splashRingIn {
+  from {
+    opacity: 0;
+    transform: scale3d(0.84, 0.84, 1);
+  }
+  to {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+@keyframes splashWordIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale3d(0.98, 0.98, 1);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes splashSweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-120%, 0, 0) rotate(18deg);
+  }
+  35% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(140%, 0, 0) rotate(18deg);
+  }
+}
+
+.animate-splash-ring {
+  animation: splashRingIn 520ms var(--tv-ease) both;
+}
+
+.animate-splash-word {
+  animation: splashWordIn 480ms var(--tv-ease) 120ms both;
+}
+
+.animate-splash-sweep {
+  animation: splashSweep 900ms var(--tv-ease) 140ms both;
+}
+
+.splash-overlay {
+  opacity: 1;
+  transform: scale3d(1, 1, 1);
+  transition:
+    opacity 300ms var(--tv-ease),
+    transform 300ms var(--tv-ease);
+  will-change: opacity, transform;
+}
+
+.splash-overlay-exiting {
+  opacity: 0;
+  transform: scale3d(1.03, 1.03, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-card,
+  .tv-card-focus-ring,
+  .tv-pill-btn,
+  .splash-overlay {
+    transition-duration: 1ms !important;
+  }
+
+  .animate-shelf-in,
+  .animate-modal-backdrop,
+  .animate-modal-panel,
+  .animate-splash-ring,
+  .animate-splash-word,
+  .animate-splash-sweep {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+  }
+}
