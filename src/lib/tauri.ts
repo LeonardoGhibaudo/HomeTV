@@ -2,24 +2,46 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   AppEntry,
   AppSettings,
+  CasaActionResult,
+  CasaAppAction,
+  CasaAppItem,
+  CasaConnectionConfigInput,
+  CasaConnectionStatus,
+  CasaConnectionTestResult,
+  CasaDiskInfo,
+  CasaNetInterface,
+  CasaOverview,
+  CasaPortInfo,
+  CasaServiceStatus,
   CatalogItem,
   DEFAULT_PRESETS,
   DEFAULT_SETTINGS,
   DesktopAppEntry,
   DesktopImportInput,
+  DiagnosticCheck,
   InstallCatalogInput,
   InstallerCapabilities,
   InstallResult,
   InstallSystemAppInput,
   NewAppInput,
+  RecentAppEntry,
   SearchBackend,
+  SettingsBackup,
+  SettingsBackupImportResult,
   SMART_TV_USER_AGENT,
+  SystemDiagnostics,
+  SystemInsights,
   SystemSearchResponse,
   SystemStatus,
 } from "../types";
 
 const STORAGE_KEY = "hometv_apps_fallback";
 const SETTINGS_STORAGE_KEY = "hometv_settings_fallback";
+const RECENT_APPS_STORAGE_KEY = "hometv_recent_apps";
+const CASAOS_MOCK_APPS_KEY = "hometv_casaos_mock_apps_v1";
+const MAX_RECENT_APPS = 8;
+const MAX_BACKUP_BYTES = 8 * 1024 * 1024;
+const MAX_CUSTOM_WALLPAPER_LEN = 6 * 1024 * 1024;
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -391,9 +413,14 @@ export async function checkSystemStatus(): Promise<SystemStatus> {
   if (isTauriRuntime()) {
     return invoke<SystemStatus>("check_system_status");
   }
+  const settings = readFallbackSettings();
+  const mode = determineMockConnectionMode(
+    settings.casaos_host,
+    settings.casaos_token
+  );
   return {
     network_online: navigator.onLine,
-    casaos_online: false,
+    casaos_online: navigator.onLine && mode !== "offline",
     config_path: "~/.config/com.hometv.launcher/apps.json",
   };
 }
@@ -554,23 +581,1408 @@ export async function importDesktopApp(
   return updated;
 }
 
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function asBool(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function dedupeStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function isValidIpv4(ip: string): boolean {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return false;
+  for (const part of parts) {
+    if (!/^(0|[1-9]\d{0,2})$/.test(part)) return false;
+    if (Number(part) > 255) return false;
+  }
+  return true;
+}
+
+function isValidIpv6(addr: string): boolean {
+  if (!addr.includes(":") || addr.includes(":::")) return false;
+  const doubleColonParts = addr.split("::");
+  if (doubleColonParts.length > 2) return false;
+
+  const isHexGroup = (g: string) => /^[0-9a-fA-F]{1,4}$/.test(g);
+
+  if (doubleColonParts.length === 2) {
+    const leftGroups =
+      doubleColonParts[0] === "" ? [] : doubleColonParts[0].split(":");
+    const rightGroups =
+      doubleColonParts[1] === "" ? [] : doubleColonParts[1].split(":");
+
+    for (const g of leftGroups) {
+      if (!isHexGroup(g)) return false;
+    }
+
+    let rightGroupCount = 0;
+    for (let i = 0; i < rightGroups.length; i += 1) {
+      const g = rightGroups[i];
+      if (i === rightGroups.length - 1 && g.includes(".")) {
+        if (!isValidIpv4(g)) return false;
+        rightGroupCount += 2;
+      } else {
+        if (!isHexGroup(g)) return false;
+        rightGroupCount += 1;
+      }
+    }
+
+    return leftGroups.length + rightGroupCount < 8;
+  }
+
+  const groups = addr.split(":");
+  let totalGroups = 0;
+  for (let i = 0; i < groups.length; i += 1) {
+    const g = groups[i];
+    if (i === groups.length - 1 && g.includes(".")) {
+      if (!isValidIpv4(g)) return false;
+      totalGroups += 2;
+    } else {
+      if (!isHexGroup(g)) return false;
+      totalGroups += 1;
+    }
+  }
+  return totalGroups === 8;
+}
+
+function isValidIpv6OrZone(candidate: string): boolean {
+  const pctIdx = candidate.indexOf("%");
+  if (pctIdx !== -1) {
+    const zone = candidate.slice(pctIdx + 1);
+    if (!zone) return false;
+  }
+  const ipPart = pctIdx !== -1 ? candidate.slice(0, pctIdx) : candidate;
+  return isValidIpv6(ipPart);
+}
+
+function normalizeCasaosPort(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return DEFAULT_SETTINGS.casaos_port;
+  }
+  const rounded = Math.round(value);
+  if (rounded <= 0) {
+    return DEFAULT_SETTINGS.casaos_port;
+  }
+  return Math.min(65535, rounded);
+}
+
+export function normalizeCasaosHost(raw: unknown): string {
+  if (typeof raw !== "string") {
+    return DEFAULT_SETTINGS.casaos_host;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || /[\s\u0000-\u001f\u007f"'\\]/.test(trimmed)) {
+    return DEFAULT_SETTINGS.casaos_host;
+  }
+
+  // Strip accidental http:// or https:// scheme (case-insensitive)
+  const lower = trimmed.toLowerCase();
+  const withoutScheme = lower.startsWith("http://")
+    ? trimmed.slice(7)
+    : lower.startsWith("https://")
+      ? trimmed.slice(8)
+      : trimmed;
+
+  // Extract authority before /, ?, #
+  const authority = withoutScheme.split(/[/?#]/, 1)[0] ?? "";
+  if (!authority || authority.includes("@")) {
+    return DEFAULT_SETTINGS.casaos_host;
+  }
+
+  let hostCandidate: string;
+  if (authority.startsWith("[")) {
+    const closeIdx = authority.indexOf("]");
+    if (closeIdx === -1) {
+      return DEFAULT_SETTINGS.casaos_host;
+    }
+    const inner = authority.slice(1, closeIdx);
+    const afterClose = authority.slice(closeIdx + 1);
+    if (afterClose.length > 0) {
+      if (!afterClose.startsWith(":")) {
+        return DEFAULT_SETTINGS.casaos_host;
+      }
+      const portStr = afterClose.slice(1);
+      if (
+        portStr.length === 0 ||
+        !/^\d+$/.test(portStr) ||
+        Number(portStr) > 65535
+      ) {
+        return DEFAULT_SETTINGS.casaos_host;
+      }
+    }
+    if (!inner || !isValidIpv6OrZone(inner)) {
+      return DEFAULT_SETTINGS.casaos_host;
+    }
+    return inner;
+  } else if (isValidIpv6OrZone(authority)) {
+    return authority;
+  } else {
+    const lastColon = authority.lastIndexOf(":");
+    if (lastColon !== -1) {
+      const h = authority.slice(0, lastColon);
+      const p = authority.slice(lastColon + 1);
+      if (!h || h.includes(":")) {
+        return DEFAULT_SETTINGS.casaos_host;
+      }
+      if (p.length > 0 && (!/^\d+$/.test(p) || Number(p) > 65535)) {
+        return DEFAULT_SETTINGS.casaos_host;
+      }
+      hostCandidate = h;
+    } else {
+      hostCandidate = authority;
+    }
+  }
+
+  if (
+    !hostCandidate ||
+    hostCandidate.length > 253 ||
+    /[\[\]:]/.test(hostCandidate) ||
+    hostCandidate.startsWith(".") ||
+    hostCandidate === ".."
+  ) {
+    return DEFAULT_SETTINGS.casaos_host;
+  }
+
+  return hostCandidate;
+}
+
+export function formatHostPort(host: string, port: number): string {
+  const normalized = normalizeCasaosHost(host);
+  const safePort = normalizeCasaosPort(port);
+  return normalized.includes(":")
+    ? `[${normalized}]:${safePort}`
+    : `${normalized}:${safePort}`;
+}
+
+function buildCasaosServerUrl(
+  host: string,
+  port: number,
+  useHttps: boolean
+): string {
+  const scheme = useHttps ? "https" : "http";
+  const normalized = normalizeCasaosHost(host);
+  const safePort = normalizeCasaosPort(port);
+  const defaultPort = useHttps ? 443 : 80;
+  if (safePort === defaultPort) {
+    return normalized.includes(":")
+      ? `${scheme}://[${normalized}]`
+      : `${scheme}://${normalized}`;
+  }
+  return `${scheme}://${formatHostPort(normalized, safePort)}`;
+}
+
+export function applyAppOrderAndVisibility(
+  apps: AppEntry[],
+  appOrder: string[],
+  hiddenAppIds: string[]
+): AppEntry[] {
+  const hiddenSet = new Set(hiddenAppIds);
+  const visibleApps = apps.filter((app) => !hiddenSet.has(app.id));
+  if (appOrder.length === 0) {
+    return visibleApps;
+  }
+  const byId = new Map<string, AppEntry>();
+  for (const app of visibleApps) {
+    byId.set(app.id, app);
+  }
+  const ordered: AppEntry[] = [];
+  const placed = new Set<string>();
+  for (const id of appOrder) {
+    if (placed.has(id)) continue;
+    const match = byId.get(id);
+    if (match) {
+      ordered.push(match);
+      placed.add(id);
+    }
+  }
+  for (const app of visibleApps) {
+    if (!placed.has(app.id)) {
+      ordered.push(app);
+    }
+  }
+  return ordered;
+}
+
+export function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
+  const merged = { ...DEFAULT_SETTINGS, ...raw };
+  const validPresets = new Set([
+    "tokyo",
+    "kyoto-neon",
+    "fuji-aurora",
+    "midnight-ocean",
+    "obsidian-prism",
+    "custom",
+  ]);
+  const validClockStyles = new Set(["depth", "compact"]);
+  const validGlass = new Set(["ultra", "balanced", "performance"]);
+  const validAccentModes = new Set(["auto", "custom"]);
+  const validGridCols = new Set(["auto", "3", "4", "5"]);
+  const validStartupStyles = new Set(["gemini_tvos", "minimal"]);
+  const validScreensaverStyles = new Set([
+    "aerial",
+    "dynamic",
+    "minimal",
+    "dashboard",
+  ]);
+  const validDateFormats = new Set(["long", "compact", "numeric"]);
+  const validAnimationIntensity = new Set(["full", "balanced", "minimal"]);
+  const validGridDensity = new Set(["compact", "comfortable", "large"]);
+
+  const wallpaper_preset = validPresets.has(merged.wallpaper_preset)
+    ? merged.wallpaper_preset
+    : DEFAULT_SETTINGS.wallpaper_preset;
+
+  const rawCustomWallpaper =
+    typeof merged.custom_wallpaper_url === "string"
+      ? merged.custom_wallpaper_url.trim()
+      : "";
+  const isSafeWallpaperUrl =
+    rawCustomWallpaper.length > 0 &&
+    rawCustomWallpaper.length <= MAX_CUSTOM_WALLPAPER_LEN &&
+    (rawCustomWallpaper.startsWith("https://") ||
+      rawCustomWallpaper.startsWith("http://") ||
+      rawCustomWallpaper.startsWith("data:image/"));
+  const custom_wallpaper_url = isSafeWallpaperUrl
+    ? rawCustomWallpaper
+    : undefined;
+
+  return {
+    wallpaper_preset:
+      wallpaper_preset === "custom" && !custom_wallpaper_url
+        ? DEFAULT_SETTINGS.wallpaper_preset
+        : wallpaper_preset,
+    custom_wallpaper_url,
+    wallpaper_dim: clampInt(
+      merged.wallpaper_dim,
+      0,
+      80,
+      DEFAULT_SETTINGS.wallpaper_dim
+    ),
+    show_clock: asBool(merged.show_clock, DEFAULT_SETTINGS.show_clock),
+    clock_depth_effect: asBool(
+      merged.clock_depth_effect,
+      DEFAULT_SETTINGS.clock_depth_effect
+    ),
+    clock_24h: asBool(merged.clock_24h, DEFAULT_SETTINGS.clock_24h),
+    clock_style: validClockStyles.has(merged.clock_style)
+      ? merged.clock_style
+      : DEFAULT_SETTINGS.clock_style,
+    glass_quality: validGlass.has(merged.glass_quality)
+      ? merged.glass_quality
+      : DEFAULT_SETTINGS.glass_quality,
+    accent_mode: validAccentModes.has(merged.accent_mode)
+      ? merged.accent_mode
+      : DEFAULT_SETTINGS.accent_mode,
+    custom_accent:
+      typeof merged.custom_accent === "string" &&
+      /^#[0-9a-fA-F]{6}$/.test(merged.custom_accent.trim())
+        ? merged.custom_accent.trim()
+        : DEFAULT_SETTINGS.custom_accent,
+    show_top_shelf: asBool(
+      merged.show_top_shelf,
+      DEFAULT_SETTINGS.show_top_shelf
+    ),
+    grid_columns: validGridCols.has(merged.grid_columns)
+      ? merged.grid_columns
+      : DEFAULT_SETTINGS.grid_columns,
+    show_card_labels: asBool(
+      merged.show_card_labels,
+      DEFAULT_SETTINGS.show_card_labels
+    ),
+    show_hints_bar: asBool(
+      merged.show_hints_bar,
+      DEFAULT_SETTINGS.show_hints_bar
+    ),
+    startup_animation: asBool(
+      merged.startup_animation,
+      DEFAULT_SETTINGS.startup_animation
+    ),
+    startup_style: validStartupStyles.has(merged.startup_style)
+      ? merged.startup_style
+      : DEFAULT_SETTINGS.startup_style,
+    start_fullscreen: asBool(
+      merged.start_fullscreen,
+      DEFAULT_SETTINGS.start_fullscreen
+    ),
+    casaos_port: normalizeCasaosPort(merged.casaos_port),
+    casaos_host: normalizeCasaosHost(merged.casaos_host),
+    casaos_use_https: asBool(
+      merged.casaos_use_https,
+      DEFAULT_SETTINGS.casaos_use_https
+    ),
+    casaos_username:
+      typeof merged.casaos_username === "string"
+        ? merged.casaos_username.trim()
+        : DEFAULT_SETTINGS.casaos_username,
+    casaos_password:
+      typeof merged.casaos_password === "string"
+        ? merged.casaos_password
+        : DEFAULT_SETTINGS.casaos_password,
+    casaos_token:
+      typeof merged.casaos_token === "string"
+        ? merged.casaos_token.trim()
+        : DEFAULT_SETTINGS.casaos_token,
+    casaos_refresh_interval_secs: clampInt(
+      merged.casaos_refresh_interval_secs,
+      5,
+      120,
+      DEFAULT_SETTINGS.casaos_refresh_interval_secs
+    ),
+    animations_enabled: asBool(
+      merged.animations_enabled,
+      DEFAULT_SETTINGS.animations_enabled
+    ),
+    animation_intensity: validAnimationIntensity.has(merged.animation_intensity)
+      ? merged.animation_intensity
+      : DEFAULT_SETTINGS.animation_intensity,
+    reduced_effects: asBool(
+      merged.reduced_effects,
+      DEFAULT_SETTINGS.reduced_effects
+    ),
+    grid_density: validGridDensity.has(merged.grid_density)
+      ? merged.grid_density
+      : DEFAULT_SETTINGS.grid_density,
+    card_parallax_tilt: asBool(
+      merged.card_parallax_tilt,
+      DEFAULT_SETTINGS.card_parallax_tilt
+    ),
+    launch_transition: asBool(
+      merged.launch_transition,
+      DEFAULT_SETTINGS.launch_transition
+    ),
+    screensaver_enabled: asBool(
+      merged.screensaver_enabled,
+      DEFAULT_SETTINGS.screensaver_enabled
+    ),
+    screensaver_idle_minutes: clampInt(
+      merged.screensaver_idle_minutes,
+      1,
+      60,
+      DEFAULT_SETTINGS.screensaver_idle_minutes
+    ),
+    screensaver_style: validScreensaverStyles.has(merged.screensaver_style)
+      ? merged.screensaver_style
+      : DEFAULT_SETTINGS.screensaver_style,
+    screensaver_show_clock: asBool(
+      merged.screensaver_show_clock,
+      DEFAULT_SETTINGS.screensaver_show_clock
+    ),
+    screensaver_date_format: validDateFormats.has(merged.screensaver_date_format)
+      ? merged.screensaver_date_format
+      : DEFAULT_SETTINGS.screensaver_date_format,
+    screensaver_show_insights: asBool(
+      merged.screensaver_show_insights,
+      DEFAULT_SETTINGS.screensaver_show_insights
+    ),
+    screensaver_show_services: asBool(
+      merged.screensaver_show_services,
+      DEFAULT_SETTINGS.screensaver_show_services
+    ),
+    telemetry_interval_secs: clampInt(
+      merged.telemetry_interval_secs,
+      2,
+      60,
+      DEFAULT_SETTINGS.telemetry_interval_secs
+    ),
+    status_poll_interval_secs: clampInt(
+      merged.status_poll_interval_secs,
+      5,
+      120,
+      DEFAULT_SETTINGS.status_poll_interval_secs
+    ),
+    app_order: dedupeStringArray(merged.app_order),
+    hidden_app_ids: dedupeStringArray(merged.hidden_app_ids),
+  };
+}
+
+function readFallbackSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    if (!parsed || typeof parsed !== "object") {
+      return { ...DEFAULT_SETTINGS };
+    }
+    return sanitizeSettings(parsed);
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
 export async function getSettings(): Promise<AppSettings> {
   if (isTauriRuntime()) {
     return invoke<AppSettings>("get_settings");
   }
-  try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<AppSettings>) };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
+  return readFallbackSettings();
 }
 
 export async function saveSettings(settings: AppSettings): Promise<AppSettings> {
   if (isTauriRuntime()) {
     return invoke<AppSettings>("save_settings", { settings });
   }
-  localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-  return settings;
+  const sanitized = sanitizeSettings(settings);
+  localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(sanitized));
+  return sanitized;
+}
+
+function determineMockConnectionMode(
+  host: string,
+  token?: string
+): CasaConnectionStatus {
+  const lowerHost = normalizeCasaosHost(host).toLowerCase();
+  if (lowerHost.includes("offline") || lowerHost.includes("192.0.2.")) {
+    return "offline";
+  }
+  if (
+    lowerHost.includes("unauth") ||
+    (typeof token === "string" && token.trim().toLowerCase() === "invalid")
+  ) {
+    return "unauthenticated";
+  }
+  return "online";
+}
+
+function getDefaultMockCasaosApps(serverUrl: string): CasaAppItem[] {
+  let baseHostname = "127.0.0.1";
+  let scheme = "http";
+  try {
+    const parsed = new URL(serverUrl);
+    baseHostname = parsed.hostname;
+    scheme = parsed.protocol.replace(":", "") || "http";
+  } catch {
+    // Keep default
+  }
+  const hostForUrl = baseHostname.includes(":")
+    ? `[${baseHostname}]`
+    : baseHostname;
+
+  return [
+    {
+      id: "jellyfin",
+      name: "jellyfin",
+      title: "Jellyfin",
+      status: "running",
+      state_raw: "Up 3 days",
+      image: "linuxserver/jellyfin:latest",
+      icon: "jellyfin",
+      port: 8096,
+      ports: [
+        { host_port: 8096, container_port: 8096, protocol: "tcp" },
+        { host_port: 7359, container_port: 7359, protocol: "udp" },
+      ],
+      web_url: `${scheme}://${hostForUrl}:8096`,
+      is_compose: true,
+      cpu_percent: 4.2,
+      memory_mb: 612,
+      details: "Media server DLNA & transcodifica hardware",
+    },
+    {
+      id: "nextcloud",
+      name: "nextcloud",
+      title: "Nextcloud",
+      status: "running",
+      state_raw: "Up 3 days",
+      image: "linuxserver/nextcloud:latest",
+      icon: "globe",
+      port: 8080,
+      ports: [{ host_port: 8080, container_port: 80, protocol: "tcp" }],
+      web_url: `${scheme}://${hostForUrl}:8080`,
+      is_compose: true,
+      cpu_percent: 2.1,
+      memory_mb: 438,
+      details: "Cloud domestico e sincronizzazione file",
+    },
+    {
+      id: "immich",
+      name: "immich",
+      title: "Immich",
+      status: "running",
+      state_raw: "Up 18 hours",
+      image: "ghcr.io/immich-app/immich-server:release",
+      icon: "film",
+      port: 2283,
+      ports: [{ host_port: 2283, container_port: 2283, protocol: "tcp" }],
+      web_url: `${scheme}://${hostForUrl}:2283`,
+      is_compose: true,
+      cpu_percent: 6.4,
+      memory_mb: 890,
+      details: "Galleria foto & backup famiglia",
+    },
+    {
+      id: "navidrome",
+      name: "navidrome",
+      title: "Navidrome",
+      status: "stopped",
+      state_raw: "Exited (0) 2 hours ago",
+      image: "deluan/navidrome:latest",
+      icon: "music",
+      port: 4533,
+      ports: [{ host_port: 4533, container_port: 4533, protocol: "tcp" }],
+      web_url: `${scheme}://${hostForUrl}:4533`,
+      is_compose: true,
+      cpu_percent: 0,
+      memory_mb: 0,
+      details: "Streaming musicale Subsonic leggero",
+    },
+    {
+      id: "adguard-home",
+      name: "adguard-home",
+      title: "AdGuard Home",
+      status: "running",
+      state_raw: "Up 6 days",
+      image: "adguard/adguardhome:latest",
+      icon: "server",
+      port: 3000,
+      ports: [
+        { host_port: 3000, container_port: 3000, protocol: "tcp" },
+        { host_port: 53, container_port: 53, protocol: "udp" },
+      ],
+      web_url: `${scheme}://${hostForUrl}:3000`,
+      is_compose: false,
+      cpu_percent: 0.9,
+      memory_mb: 94,
+      details: "DNS locale e blocco annunci di rete",
+    },
+  ];
+}
+
+function readMockCasaosApps(serverUrl: string): CasaAppItem[] {
+  try {
+    const raw = localStorage.getItem(CASAOS_MOCK_APPS_KEY);
+    if (!raw) {
+      const defaults = getDefaultMockCasaosApps(serverUrl);
+      localStorage.setItem(CASAOS_MOCK_APPS_KEY, JSON.stringify(defaults));
+      return defaults;
+    }
+    const parsed = JSON.parse(raw) as CasaAppItem[];
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      const defaults = getDefaultMockCasaosApps(serverUrl);
+      localStorage.setItem(CASAOS_MOCK_APPS_KEY, JSON.stringify(defaults));
+      return defaults;
+    }
+    return parsed;
+  } catch {
+    return getDefaultMockCasaosApps(serverUrl);
+  }
+}
+
+function writeMockCasaosApps(items: CasaAppItem[]): void {
+  try {
+    localStorage.setItem(CASAOS_MOCK_APPS_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors in browser preview
+  }
+}
+
+export async function getSystemInsights(): Promise<SystemInsights> {
+  if (isTauriRuntime()) {
+    return invoke<SystemInsights>("get_system_insights");
+  }
+
+  const online = typeof navigator !== "undefined" ? navigator.onLine : true;
+  const cores =
+    typeof navigator !== "undefined" &&
+    typeof navigator.hardwareConcurrency === "number" &&
+    navigator.hardwareConcurrency > 0
+      ? navigator.hardwareConcurrency
+      : 4;
+  const deviceMemoryGb =
+    typeof navigator !== "undefined" &&
+    "deviceMemory" in navigator &&
+    typeof (navigator as Navigator & { deviceMemory?: number }).deviceMemory ===
+      "number" &&
+    ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 0) > 0
+      ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory!
+      : 8;
+
+  const apps = readFallbackApps();
+  const settings = readFallbackSettings();
+  const mockMode = determineMockConnectionMode(
+    settings.casaos_host,
+    settings.casaos_token
+  );
+  const casaosOnline = online && mockMode === "online";
+
+  const ramTotalMb = Math.round(deviceMemoryGb * 1024);
+  const ramUsedMb = Math.min(
+    Math.max(512, ramTotalMb - 512),
+    1536 + apps.length * 160
+  );
+  const ramPercent = Number(((ramUsedMb / ramTotalMb) * 100).toFixed(1));
+  const cpuPercent = Number((6.4 + Math.min(28, apps.length * 1.8)).toFixed(1));
+  const cpuTempC = Number((43.5 + Math.min(18, apps.length * 0.7)).toFixed(1));
+  const load1m = Number((0.24 + apps.length * 0.06).toFixed(2));
+
+  const services: CasaServiceStatus[] = [];
+  const seenPorts = new Set<number>();
+
+  for (const app of apps) {
+    if (app.type !== "kiosk_url") continue;
+    try {
+      const parsed = new URL(app.target);
+      const isLocal =
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "::1";
+      if (!isLocal) continue;
+      const port = parsed.port
+        ? Number(parsed.port)
+        : parsed.protocol === "https:"
+          ? 443
+          : 80;
+      if (!Number.isFinite(port) || seenPorts.has(port)) continue;
+      seenPorts.add(port);
+      const isCasa = app.id === "casaos" || port === settings.casaos_port;
+      services.push({
+        id: app.id,
+        name: app.name,
+        status: isCasa
+          ? casaosOnline
+            ? "running"
+            : "degraded"
+          : online
+            ? "running"
+            : "stopped",
+        source: isCasa ? "casaos" : "port",
+        port,
+        details: isCasa
+          ? casaosOnline
+            ? "Anteprima browser · gateway CasaOS attivo"
+            : "Anteprima browser · porta CasaOS simulata"
+          : `${app.category || "Servizio locale"} · anteprima browser`,
+      });
+    } catch {
+      // Ignore malformed URLs in fallback preview
+    }
+  }
+
+  if (!seenPorts.has(settings.casaos_port)) {
+    services.unshift({
+      id: "casaos-gateway",
+      name: "CasaOS",
+      status: casaosOnline ? "running" : "degraded",
+      source: "casaos",
+      port: settings.casaos_port,
+      details: casaosOnline
+        ? "Anteprima browser · gateway CasaOS attivo"
+        : "Anteprima browser · rilevamento live attivo su Linux",
+    });
+  }
+
+  const uptimeSecs =
+    typeof performance !== "undefined"
+      ? 14400 + Math.floor(performance.now() / 1000)
+      : 14400;
+
+  return {
+    cpu_percent: cpuPercent,
+    cpu_temp_c: cpuTempC,
+    load_1m: load1m,
+    cpu_cores: cores,
+    ram_used_mb: ramUsedMb,
+    ram_total_mb: ramTotalMb,
+    ram_percent: ramPercent,
+    net_rx_bytes_per_sec: online ? 118400 + apps.length * 4096 : 0,
+    net_tx_bytes_per_sec: online ? 26200 + apps.length * 1024 : 0,
+    uptime_secs: uptimeSecs,
+    hostname:
+      typeof window !== "undefined" && window.location.hostname
+        ? window.location.hostname
+        : "hometv-preview",
+    os: "browser-preview",
+    network_online: online,
+    casaos_online: casaosOnline,
+    services,
+    source: "browser-preview",
+  };
+}
+
+export async function getCasaosOverview(): Promise<CasaOverview> {
+  if (isTauriRuntime()) {
+    return invoke<CasaOverview>("get_casaos_overview");
+  }
+
+  const settings = readFallbackSettings();
+  const serverUrl = buildCasaosServerUrl(
+    settings.casaos_host,
+    settings.casaos_port,
+    settings.casaos_use_https
+  );
+  const mode = determineMockConnectionMode(
+    settings.casaos_host,
+    settings.casaos_token
+  );
+  const fetchedAt = Date.now();
+
+  if (mode === "offline") {
+    return {
+      connection_status: "offline",
+      server_url: serverUrl,
+      apps: [],
+      services: [],
+      disks: [],
+      network: { interfaces: [], ports: [] },
+      fetched_at_ms: fetchedAt,
+      error_message: `Server CasaOS non raggiungibile su ${serverUrl}. Verifica indirizzo IP, porta o stato del servizio.`,
+    };
+  }
+
+  if (mode === "unauthenticated") {
+    return {
+      connection_status: "unauthenticated",
+      latency_ms: 14,
+      server_url: serverUrl,
+      casaos_version: "0.4.14",
+      apps: [],
+      services: [],
+      disks: [],
+      network: { interfaces: [], ports: [] },
+      fetched_at_ms: fetchedAt,
+      error_message:
+        "Autenticazione CasaOS richiesta o credenziali non valide. Aggiorna utente/password o token nelle Impostazioni.",
+    };
+  }
+
+  const insights = await getSystemInsights();
+  const apps = readMockCasaosApps(serverUrl);
+
+  const services: CasaServiceStatus[] = [
+    {
+      id: "casaos-gateway",
+      name: "casaos-gateway",
+      status: "running",
+      source: "casaos",
+      port: settings.casaos_port,
+      details: "Gateway API & Web UI attivo",
+    },
+    {
+      id: "docker",
+      name: "dockerd",
+      status: "running",
+      source: "systemd",
+      details: `${apps.filter((a) => a.status === "running").length}/${apps.length} container attivi`,
+    },
+    ...apps.map((app) => ({
+      id: `svc-${app.id}`,
+      name: app.title,
+      status: (app.status === "running" ? "running" : "stopped") as
+        | "running"
+        | "stopped",
+      source: "docker" as const,
+      port: app.port,
+      details: app.state_raw,
+    })),
+  ];
+
+  const disks: CasaDiskInfo[] = [
+    {
+      id: "disk-nvme0n1p2",
+      name: "Sistema (NVMe)",
+      mount_point: "/",
+      filesystem: "ext4",
+      total_bytes: 256 * 1024 ** 3,
+      used_bytes: 74 * 1024 ** 3,
+      available_bytes: 182 * 1024 ** 3,
+      used_percent: 28.9,
+      health: "Sano",
+      model: "Samsung SSD 980 256GB",
+    },
+    {
+      id: "disk-sda1",
+      name: "Media Vault (SATA)",
+      mount_point: "/DATA",
+      filesystem: "ext4",
+      total_bytes: 4000 * 1024 ** 3,
+      used_bytes: 2580 * 1024 ** 3,
+      available_bytes: 1420 * 1024 ** 3,
+      used_percent: 64.5,
+      health: "Sano",
+      model: "WD Red Plus 4TB",
+    },
+  ];
+
+  const interfaces: CasaNetInterface[] = [
+    {
+      name: "eth0",
+      state: "up",
+      ipv4:
+        settings.casaos_host === "127.0.0.1" ||
+        settings.casaos_host === "localhost"
+          ? "192.168.1.50"
+          : settings.casaos_host,
+      rx_bytes_per_sec: insights.net_rx_bytes_per_sec,
+      tx_bytes_per_sec: insights.net_tx_bytes_per_sec,
+    },
+    {
+      name: "docker0",
+      state: "up",
+      ipv4: "172.17.0.1",
+      rx_bytes_per_sec: 14200,
+      tx_bytes_per_sec: 8600,
+    },
+  ];
+
+  const ports: CasaPortInfo[] = [
+    {
+      port: settings.casaos_port,
+      protocol: "tcp",
+      app_name: "CasaOS",
+      state: "open",
+    },
+  ];
+  for (const app of apps) {
+    for (const mapping of app.ports) {
+      if (!mapping.host_port) continue;
+      ports.push({
+        port: mapping.host_port,
+        protocol: mapping.protocol,
+        app_name: app.title,
+        state: app.status === "running" ? "open" : "closed",
+      });
+    }
+  }
+
+  return {
+    connection_status: "online",
+    latency_ms: 8,
+    server_url: serverUrl,
+    casaos_version: "0.4.14",
+    hostname: "casaos-livingroom",
+    os: "Debian GNU/Linux 12 (CasaOS)",
+    uptime_secs: insights.uptime_secs,
+    cpu_percent: insights.cpu_percent,
+    cpu_temp_c: insights.cpu_temp_c,
+    ram_used_mb: insights.ram_used_mb,
+    ram_total_mb: insights.ram_total_mb,
+    ram_percent: insights.ram_percent,
+    apps,
+    services,
+    disks,
+    network: { interfaces, ports },
+    fetched_at_ms: fetchedAt,
+  };
+}
+
+export async function testCasaosConnection(
+  config?: CasaConnectionConfigInput
+): Promise<CasaConnectionTestResult> {
+  if (isTauriRuntime()) {
+    return invoke<CasaConnectionTestResult>("test_casaos_connection", {
+      config,
+    });
+  }
+
+  const saved = readFallbackSettings();
+  const host = config ? normalizeCasaosHost(config.host) : saved.casaos_host;
+  const port = config
+    ? clampInt(config.port, 1, 65535, saved.casaos_port)
+    : saved.casaos_port;
+  const useHttps = config?.use_https ?? saved.casaos_use_https;
+  const token = config?.token ?? saved.casaos_token;
+  const serverUrl = buildCasaosServerUrl(host, port, useHttps);
+  const mode = determineMockConnectionMode(host, token);
+
+  if (mode === "offline") {
+    return {
+      status: "offline",
+      reachable: false,
+      authenticated: false,
+      server_url: serverUrl,
+      message: `Impossibile contattare CasaOS su ${serverUrl} (host non raggiungibile).`,
+    };
+  }
+
+  if (mode === "unauthenticated") {
+    return {
+      status: "unauthenticated",
+      reachable: true,
+      authenticated: false,
+      latency_ms: 12,
+      server_url: serverUrl,
+      version: "0.4.14",
+      message:
+        "Server raggiungibile ma autenticazione rifiutata: controlla username/password o token.",
+    };
+  }
+
+  return {
+    status: "online",
+    reachable: true,
+    authenticated: true,
+    latency_ms: 7,
+    server_url: serverUrl,
+    version: "0.4.14",
+    message: `Connessione riuscita a CasaOS 0.4.14 su ${serverUrl}.`,
+  };
+}
+
+export async function casaosAppAction(
+  appId: string,
+  action: CasaAppAction,
+  isCompose?: boolean
+): Promise<CasaActionResult> {
+  if (isTauriRuntime()) {
+    return invoke<CasaActionResult>("casaos_app_action", {
+      appId,
+      action,
+      isCompose,
+    });
+  }
+
+  const trimmedId = appId.trim();
+  if (!trimmedId) {
+    return {
+      success: false,
+      app_id: appId,
+      action,
+      new_status: "unknown",
+      message: "ID applicazione non valido.",
+    };
+  }
+
+  const settings = readFallbackSettings();
+  const serverUrl = buildCasaosServerUrl(
+    settings.casaos_host,
+    settings.casaos_port,
+    settings.casaos_use_https
+  );
+  const mode = determineMockConnectionMode(
+    settings.casaos_host,
+    settings.casaos_token
+  );
+
+  if (mode === "offline") {
+    return {
+      success: false,
+      app_id: trimmedId,
+      action,
+      new_status: "unknown",
+      message: "CasaOS è offline: impossibile eseguire l'azione sul container.",
+    };
+  }
+
+  if (mode === "unauthenticated") {
+    return {
+      success: false,
+      app_id: trimmedId,
+      action,
+      new_status: "unknown",
+      message: "Autenticazione CasaOS non valida: aggiorna le credenziali.",
+    };
+  }
+
+  const apps = readMockCasaosApps(serverUrl);
+  const idx = apps.findIndex((a) => a.id === trimmedId);
+  if (idx === -1) {
+    return {
+      success: false,
+      app_id: trimmedId,
+      action,
+      new_status: "unknown",
+      message: `Container '${trimmedId}' non trovato.`,
+    };
+  }
+
+  const nextStatus = action === "stop" ? "stopped" : "running";
+  const nextStateRaw =
+    action === "stop"
+      ? "Exited (0) just now"
+      : action === "restart"
+        ? "Up 1 second (restarted)"
+        : "Up 1 minute";
+
+  const target = apps[idx];
+  const updatedApp: CasaAppItem = {
+    ...target,
+    status: nextStatus,
+    state_raw: nextStateRaw,
+    cpu_percent:
+      nextStatus === "stopped"
+        ? 0
+        : target.cpu_percent && target.cpu_percent > 0
+          ? target.cpu_percent
+          : 2.4,
+    memory_mb:
+      nextStatus === "stopped"
+        ? 0
+        : target.memory_mb && target.memory_mb > 0
+          ? target.memory_mb
+          : 256,
+  };
+
+  const nextApps = [...apps];
+  nextApps[idx] = updatedApp;
+  writeMockCasaosApps(nextApps);
+
+  const actionLabel =
+    action === "start"
+      ? "avviato"
+      : action === "stop"
+        ? "arrestato"
+        : "riavviato";
+
+  return {
+    success: true,
+    app_id: trimmedId,
+    action,
+    new_status: nextStatus,
+    message: `Container '${updatedApp.title}' ${actionLabel} con successo.`,
+  };
+}
+
+export async function launchCasaosUi(): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("launch_casaos_ui");
+  }
+
+  const settings = readFallbackSettings();
+  const url = buildCasaosServerUrl(
+    settings.casaos_host,
+    settings.casaos_port,
+    settings.casaos_use_https
+  );
+  window.open(url, "_blank", "noopener,noreferrer");
+  return `Anteprima browser: apertura Web UI CasaOS (${url})`;
+}
+
+export async function exportSettingsBackup(
+  includeApps = true,
+  includeCredentials = false
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("export_settings_backup", {
+      includeApps,
+      includeCredentials,
+    });
+  }
+
+  const current = readFallbackSettings();
+  const exportedSettings: AppSettings = includeCredentials
+    ? current
+    : {
+        ...current,
+        casaos_password: "",
+        casaos_token: "",
+      };
+
+  const backup: SettingsBackup = {
+    schema_version: 1,
+    exported_at_ms: Date.now(),
+    settings: exportedSettings,
+    ...(includeApps ? { apps: readFallbackApps() } : {}),
+  };
+
+  return JSON.stringify(backup, null, 2);
+}
+
+export async function importSettingsBackup(
+  rawJson: string
+): Promise<SettingsBackupImportResult> {
+  if (isTauriRuntime()) {
+    return invoke<SettingsBackupImportResult>("import_settings_backup", {
+      rawJson,
+    });
+  }
+
+  const trimmed = rawJson.trim();
+  if (!trimmed) {
+    throw new Error("Il file di backup è vuoto.");
+  }
+  if (new TextEncoder().encode(trimmed).length > MAX_BACKUP_BYTES) {
+    throw new Error("Il file di backup supera la dimensione massima di 8 MiB.");
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error("JSON di backup non valido.");
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Formato backup non riconosciuto.");
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  const hasValidSettingsObj =
+    "settings" in obj &&
+    typeof obj.settings === "object" &&
+    obj.settings !== null &&
+    !Array.isArray(obj.settings);
+
+  if ("schema_version" in obj && !hasValidSettingsObj) {
+    throw new Error("Backup non valido: sezione 'settings' mancante.");
+  }
+  if ("settings" in obj && !hasValidSettingsObj) {
+    throw new Error("Struttura backup non valida.");
+  }
+
+  const isEnvelope = hasValidSettingsObj;
+
+  if (isEnvelope && "schema_version" in obj) {
+    if (obj.schema_version !== 1) {
+      throw new Error(
+        `Versione schema backup non supportata: ${String(obj.schema_version)}`
+      );
+    }
+  }
+
+  const rawSettings = (
+    isEnvelope ? obj.settings : obj
+  ) as Partial<AppSettings>;
+  const existingSettings = readFallbackSettings();
+  const sanitized = sanitizeSettings(rawSettings);
+
+  // Preserve existing credentials when imported values are empty
+  const mergedSettings: AppSettings = {
+    ...sanitized,
+    casaos_password:
+      sanitized.casaos_password.length > 0
+        ? sanitized.casaos_password
+        : existingSettings.casaos_password,
+    casaos_token:
+      sanitized.casaos_token.length > 0
+        ? sanitized.casaos_token
+        : existingSettings.casaos_token,
+  };
+
+  let appsToUse = readFallbackApps();
+  let appsRestored = false;
+
+  if (isEnvelope && obj.apps !== undefined && obj.apps !== null) {
+    if (!Array.isArray(obj.apps) || obj.apps.length === 0) {
+      throw new Error("La lista app nel backup non è valida o è vuota.");
+    }
+    const seenIds = new Set<string>();
+    const validatedApps: AppEntry[] = [];
+    for (const item of obj.apps) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        throw new Error("Voce app non valida nel backup.");
+      }
+      const candidate = item as Partial<AppEntry>;
+      const id = typeof candidate.id === "string" ? candidate.id.trim() : "";
+      const name =
+        typeof candidate.name === "string" ? candidate.name.trim() : "";
+      const target =
+        typeof candidate.target === "string" ? candidate.target.trim() : "";
+      const type = candidate.type;
+      if (!id || !name || !target || (type !== "kiosk_url" && type !== "command")) {
+        throw new Error(
+          `App non valida nel backup: '${name || id || "sconosciuta"}'.`
+        );
+      }
+      if (type === "kiosk_url") {
+        validatePreviewHttpUrl(target);
+      }
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+      validatedApps.push({
+        id,
+        name,
+        description:
+          typeof candidate.description === "string"
+            ? candidate.description
+            : undefined,
+        icon:
+          typeof candidate.icon === "string" && candidate.icon.trim()
+            ? candidate.icon.trim()
+            : "globe",
+        type,
+        target,
+        user_agent:
+          typeof candidate.user_agent === "string"
+            ? candidate.user_agent
+            : undefined,
+        accent:
+          typeof candidate.accent === "string" ? candidate.accent : undefined,
+        category:
+          typeof candidate.category === "string"
+            ? candidate.category
+            : undefined,
+        source:
+          typeof candidate.source === "string" ? candidate.source : "backup",
+      });
+    }
+    if (validatedApps.length === 0) {
+      throw new Error("Nessuna app valida trovata nel backup.");
+    }
+    appsToUse = validatedApps;
+    appsRestored = true;
+    writeFallbackApps(appsToUse);
+  }
+
+  localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(mergedSettings));
+
+  return {
+    settings: mergedSettings,
+    apps: appsToUse,
+    apps_restored: appsRestored,
+    message: appsRestored
+      ? `Ripristinate impostazioni e ${appsToUse.length} app dal backup.`
+      : "Impostazioni ripristinate dal backup con successo.",
+  };
+}
+
+export async function runSystemDiagnostics(): Promise<SystemDiagnostics> {
+  if (isTauriRuntime()) {
+    return invoke<SystemDiagnostics>("run_system_diagnostics");
+  }
+
+  const settings = readFallbackSettings();
+  const apps = readFallbackApps();
+  const visibleApps = applyAppOrderAndVisibility(
+    apps,
+    settings.app_order,
+    settings.hidden_app_ids
+  );
+  const insights = await getSystemInsights();
+  const test = await testCasaosConnection();
+  const casaosUrl = buildCasaosServerUrl(
+    settings.casaos_host,
+    settings.casaos_port,
+    settings.casaos_use_https
+  );
+
+  const checks: DiagnosticCheck[] = [
+    {
+      id: "config",
+      label: "Configurazione locale",
+      status: "ok",
+      detail: `${apps.length} app salvate (${visibleApps.length} visibili, ${
+        apps.length - visibleApps.length
+      } nascoste)`,
+    },
+    {
+      id: "browser",
+      label: "Browser Kiosk",
+      status: "warn",
+      detail:
+        "Anteprima browser: rilevamento Chromium/Firefox attivo nell'app desktop Linux",
+    },
+    {
+      id: "network",
+      label: "Connettività di rete",
+      status: insights.network_online ? "ok" : "error",
+      detail: insights.network_online
+        ? "Interfaccia di rete attiva"
+        : "Nessuna connessione di rete rilevata",
+    },
+    {
+      id: "casaos",
+      label: "Server CasaOS",
+      status:
+        test.status === "online"
+          ? "ok"
+          : test.status === "unauthenticated"
+            ? "warn"
+            : "error",
+      detail: test.message,
+    },
+    {
+      id: "resources",
+      label: "Risorse hardware",
+      status: insights.ram_percent > 88 ? "warn" : "ok",
+      detail: `CPU ${insights.cpu_percent.toFixed(1)}% · RAM ${insights.ram_percent.toFixed(
+        0
+      )}%${
+        typeof insights.cpu_temp_c === "number"
+          ? ` · Temp ${insights.cpu_temp_c.toFixed(1)}°C`
+          : ""
+      }`,
+    },
+  ];
+
+  return {
+    timestamp_ms: Date.now(),
+    hostname: insights.hostname,
+    os: insights.os,
+    config_dir: "~/.config/com.hometv.launcher",
+    apps_count: apps.length,
+    visible_apps_count: visibleApps.length,
+    hidden_apps_count: apps.length - visibleApps.length,
+    kiosk_browser_found: false,
+    installer_summary: "Anteprima browser (Flatpak/APT disponibili su Linux)",
+    network_online: insights.network_online,
+    casaos_url: casaosUrl,
+    casaos_status: test.status,
+    casaos_latency_ms: test.latency_ms,
+    cpu_percent: insights.cpu_percent,
+    ram_percent: insights.ram_percent,
+    cpu_temp_c: insights.cpu_temp_c,
+    checks,
+  };
+}
+
+function writeRecentApps(entries: RecentAppEntry[]): void {
+  try {
+    localStorage.setItem(RECENT_APPS_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+export function getRecentApps(): RecentAppEntry[] {
+  try {
+    const raw = localStorage.getItem(RECENT_APPS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const valid: RecentAppEntry[] = [];
+    for (const item of parsed) {
+      if (
+        item &&
+        typeof item === "object" &&
+        typeof item.appId === "string" &&
+        item.appId.trim().length > 0 &&
+        typeof item.launchedAt === "number" &&
+        Number.isFinite(item.launchedAt) &&
+        !seen.has(item.appId)
+      ) {
+        seen.add(item.appId);
+        valid.push({ appId: item.appId, launchedAt: item.launchedAt });
+      }
+    }
+    return valid
+      .sort((a, b) => b.launchedAt - a.launchedAt)
+      .slice(0, MAX_RECENT_APPS);
+  } catch {
+    return [];
+  }
+}
+
+export function recordRecentApp(appId: string): RecentAppEntry[] {
+  const id = appId.trim();
+  if (!id) return getRecentApps();
+  const existing = getRecentApps().filter((entry) => entry.appId !== id);
+  const next: RecentAppEntry[] = [
+    { appId: id, launchedAt: Date.now() },
+    ...existing,
+  ].slice(0, MAX_RECENT_APPS);
+  writeRecentApps(next);
+  return next;
+}
+
+export function removeRecentApp(appId: string): RecentAppEntry[] {
+  const next = getRecentApps().filter((entry) => entry.appId !== appId);
+  writeRecentApps(next);
+  return next;
 }

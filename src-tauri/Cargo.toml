@@ -1,6 +1,6 @@
 [package]
 name = "hometv"
-version = "0.1.0"
+version = "0.2.0"
 description = "Minimalist tvOS-style Linux desktop launcher for CasaOS HTPC"
 authors = ["HomeTV"]
 edition = "2021"

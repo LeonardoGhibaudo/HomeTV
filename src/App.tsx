@@ -1,72 +1,163 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddAppModal } from "./components/AddAppModal";
 import { AddAppCard, AppCard } from "./components/AppCard";
+import { AppSwitcher } from "./components/AppSwitcher";
+import { CasaOSScreen } from "./components/CasaOSScreen";
+import { ControlCenter } from "./components/ControlCenter";
 import { DepthBackdrop } from "./components/DepthBackdrop";
+import { LaunchTransition } from "./components/LaunchTransition";
+import { ScreenSaver } from "./components/ScreenSaver";
 import { SettingsModal } from "./components/SettingsModal";
 import { StartupSplash } from "./components/StartupSplash";
 import { StatusBar } from "./components/StatusBar";
 import { TopShelf } from "./components/TopShelf";
+import { useIdleTimer } from "./hooks/useIdleTimer";
 import { useNavigation } from "./hooks/useNavigation";
 import {
   addApp,
+  applyAppOrderAndVisibility,
+  casaosAppAction,
   checkSystemStatus,
   deleteApp,
   getApps,
+  getCasaosOverview,
+  getRecentApps,
   getSettings,
+  getSystemInsights,
+  isTauriRuntime,
   launchApp,
+  launchCasaosUi,
+  recordRecentApp,
+  removeRecentApp,
   saveSettings,
   toggleFullscreen,
 } from "./lib/tauri";
 import {
+  ActiveSurface,
   AddModalTab,
   AppEntry,
   AppSettings,
+  CasaAppAction,
+  CasaAppItem,
+  CasaOverview,
   DEFAULT_SETTINGS,
+  FocusZone,
   GridColumnsMode,
+  LaunchTransitionState,
   NewAppInput,
+  RecentAppEntry,
+  SystemInsights,
   SystemStatus,
 } from "./types";
 
 function computeAutoColumns(width: number): number {
   if (width >= 1280) return 4;
-  if (width >= 768) return 3;
+  if (width >= 640) return 3;
   return 2;
 }
 
 function resolveColumns(mode: GridColumnsMode, width: number): number {
-  if (mode === "3") return 3;
-  if (mode === "4") return 4;
-  if (mode === "5") return 5;
-  return computeAutoColumns(width);
+  const requestedCols =
+    mode === "3"
+      ? 3
+      : mode === "4"
+        ? 4
+        : mode === "5"
+          ? 5
+          : computeAutoColumns(width);
+  if (width < 640) return 2;
+  if (width < 1024) return Math.min(3, requestedCols);
+  return requestedCols;
 }
 
 function gridClassForMode(mode: GridColumnsMode): string {
   switch (mode) {
     case "3":
-      return "grid-cols-2 md:grid-cols-3";
+      return "grid-cols-2 sm:grid-cols-3";
     case "4":
-      return "grid-cols-2 md:grid-cols-3 lg:grid-cols-4";
+      return "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4";
     case "5":
-      return "grid-cols-2 md:grid-cols-3 lg:grid-cols-5";
+      return "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5";
     default:
-      return "grid-cols-2 md:grid-cols-3 xl:grid-cols-4";
+      return "grid-cols-2 sm:grid-cols-3 xl:grid-cols-4";
   }
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || !window.matchMedia) return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function findCardRect(
+  appId: string
+): LaunchTransitionState["originRect"] {
+  if (typeof document === "undefined") return null;
+  const escaped =
+    typeof CSS !== "undefined" && typeof CSS.escape === "function"
+      ? CSS.escape(appId)
+      : appId.replace(/"/g, '\\"');
+  const el = document.querySelector<HTMLElement>(
+    `[data-app-card-id="${escaped}"]`
+  );
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  return {
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height,
+  };
 }
 
 type SplashPhase = "booting" | "exiting" | "done";
 
+const INITIAL_LAUNCH_STATE: LaunchTransitionState = {
+  phase: "idle",
+  app: null,
+  originRect: null,
+  error: null,
+};
+
 export const App: React.FC = () => {
   const [apps, setApps] = useState<AppEntry[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [loading, setLoading] = useState(true);
   const [focusedIndex, setFocusedIndex] = useState(0);
+  const [focusZone, setFocusZone] = useState<FocusZone>("grid");
+  const [topbarIndex, setTopbarIndex] = useState(0);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1280
   );
+
   const [splashPhase, setSplashPhase] = useState<SplashPhase>("booting");
   const [splashKey, setSplashKey] = useState(0);
+
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [modalInitialTab, setModalInitialTab] = useState<AddModalTab>("store");
+  const [modalInitialSearchQuery, setModalInitialSearchQuery] = useState("");
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isCasaosOpen, setIsCasaosOpen] = useState(false);
+  const [isControlCenterOpen, setIsControlCenterOpen] = useState(false);
+  const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
+  const [isScreenSaverOpen, setIsScreenSaverOpen] = useState(false);
+
+  const [casaosOverview, setCasaosOverview] = useState<CasaOverview | null>(
+    null
+  );
+  const [casaosLoading, setCasaosLoading] = useState(false);
+  const [casaosActionInFlight, setCasaosActionInFlight] = useState<
+    Record<string, CasaAppAction | undefined>
+  >({});
+
+  const [recentApps, setRecentApps] = useState<RecentAppEntry[]>(() =>
+    getRecentApps()
+  );
+  const [insights, setInsights] = useState<SystemInsights | null>(null);
+  const [insightsLoading, setInsightsLoading] = useState(false);
+  const [launchState, setLaunchState] =
+    useState<LaunchTransitionState>(INITIAL_LAUNCH_STATE);
+
   const [status, setStatus] = useState<SystemStatus>({
     network_online: true,
     casaos_online: false,
@@ -76,6 +167,22 @@ export const App: React.FC = () => {
     message: string;
     isError?: boolean;
   } | null>(null);
+
+  const modalOverlayRef = useRef<HTMLDivElement>(null);
+  const casaosOverlayRef = useRef<HTMLDivElement>(null);
+  const switcherOverlayRef = useRef<HTMLDivElement>(null);
+  const controlCenterOverlayRef = useRef<HTMLDivElement>(null);
+  const isCasaosOpenRef = useRef(isCasaosOpen);
+  isCasaosOpenRef.current = isCasaosOpen;
+
+  const launchPressTimerRef = useRef<number | null>(null);
+  const launchInvokeTimerRef = useRef<number | null>(null);
+  const launchExpandTimerRef = useRef<number | null>(null);
+  const launchSettleTimerRef = useRef<number | null>(null);
+  const launchReturnTimerRef = useRef<number | null>(null);
+  const windowBlurredRef = useRef(false);
+  const returningStartedRef = useRef(false);
+  const launchSeqRef = useRef(0);
 
   const showToast = useCallback((message: string, isError = false) => {
     setToast({ message, isError });
@@ -93,70 +200,508 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  // Keep focusZone valid if Top Shelf is toggled off
+  useEffect(() => {
+    if (!settings.show_top_shelf && focusZone === "topshelf") {
+      setFocusZone("grid");
+    }
+  }, [settings.show_top_shelf, focusZone]);
+
   // Load apps and settings on mount
   useEffect(() => {
-    getApps()
-      .then((list) => setApps(list))
+    let active = true;
+    const appsPromise = getApps()
+      .then((list) => {
+        if (active) setApps(list);
+      })
       .catch((err) => showToast(`Errore caricamento apps.json: ${err}`, true));
 
-    getSettings()
+    const settingsPromise = getSettings()
       .then((loaded) => {
+        if (!active) return;
         setSettings(loaded);
         if (!loaded.startup_animation) {
           setSplashPhase("done");
         }
       })
       .catch(() => {});
+
+    Promise.allSettled([appsPromise, settingsPromise]).finally(() => {
+      if (active) setLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
   }, [showToast]);
 
-  // Keyboard shortcut 'S' to open Settings when no modal is open
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (isAddModalOpen || isSettingsOpen || splashPhase === "booting") return;
-      if (e.key === "s" || e.key === "S") {
-        e.preventDefault();
-        setIsSettingsOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [isAddModalOpen, isSettingsOpen, splashPhase]);
+  const visibleApps = useMemo(
+    () =>
+      applyAppOrderAndVisibility(
+        apps,
+        settings.app_order,
+        settings.hidden_app_ids
+      ),
+    [apps, settings.app_order, settings.hidden_app_ids]
+  );
 
+  // Clamp focusedIndex whenever visibleApps.length changes so hiding apps never strands focus out-of-bounds
+  useEffect(() => {
+    setFocusedIndex((prev) => Math.max(0, Math.min(prev, visibleApps.length)));
+  }, [visibleApps.length]);
+
+  const refreshInsights = useCallback(async () => {
+    setInsightsLoading(true);
+    try {
+      const next = await getSystemInsights();
+      setInsights(next);
+    } catch {
+      // Non-fatal telemetry error
+    } finally {
+      setInsightsLoading(false);
+    }
+  }, []);
+
+  const refreshCasaosOverview = useCallback(async () => {
+    setCasaosLoading(true);
+    try {
+      const next = await getCasaosOverview();
+      setCasaosOverview(next);
+    } catch (err) {
+      showToast(`Errore caricamento CasaOS: ${String(err)}`, true);
+    } finally {
+      setCasaosLoading(false);
+    }
+  }, [showToast]);
+
+  // Visibility-aware background SystemStatus polling
   useEffect(() => {
     let active = true;
+    let timerId: number | null = null;
+    const intervalMs = Math.max(5, settings.status_poll_interval_secs) * 1000;
+
     const pollStatus = () => {
+      if (!active || document.visibilityState !== "visible") return;
       checkSystemStatus()
         .then((res) => {
           if (active) setStatus(res);
         })
         .catch(() => {});
     };
-    pollStatus();
-    const timer = window.setInterval(pollStatus, 20000);
+
+    const startPolling = () => {
+      if (timerId !== null) window.clearInterval(timerId);
+      if (document.visibilityState !== "visible") {
+        timerId = null;
+        return;
+      }
+      pollStatus();
+      timerId = window.setInterval(pollStatus, intervalMs);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") {
+        if (timerId !== null) {
+          window.clearInterval(timerId);
+          timerId = null;
+        }
+      } else {
+        startPolling();
+      }
+    };
+
+    startPolling();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     return () => {
       active = false;
-      window.clearInterval(timer);
+      if (timerId !== null) window.clearInterval(timerId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [settings.casaos_port]);
+  }, [
+    settings.status_poll_interval_secs,
+    settings.casaos_host,
+    settings.casaos_port,
+    settings.casaos_use_https,
+  ]);
+
+  // Visibility-aware CasaOS overview polling ONLY while CasaOSScreen is open
+  useEffect(() => {
+    if (!isCasaosOpen) {
+      return;
+    }
+
+    let active = true;
+    let timerId: number | null = null;
+    const intervalMs =
+      Math.max(5, settings.casaos_refresh_interval_secs) * 1000;
+
+    const pollCasaos = () => {
+      if (!active || document.visibilityState !== "visible") return;
+      setCasaosLoading(true);
+      getCasaosOverview()
+        .then((next) => {
+          if (active) setCasaosOverview(next);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setCasaosLoading(false);
+        });
+    };
+
+    const startPolling = () => {
+      if (timerId !== null) window.clearInterval(timerId);
+      if (document.visibilityState !== "visible") {
+        timerId = null;
+        return;
+      }
+      pollCasaos();
+      timerId = window.setInterval(pollCasaos, intervalMs);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") {
+        if (timerId !== null) {
+          window.clearInterval(timerId);
+          timerId = null;
+        }
+      } else {
+        startPolling();
+      }
+    };
+
+    startPolling();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      active = false;
+      if (timerId !== null) window.clearInterval(timerId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [
+    isCasaosOpen,
+    settings.casaos_refresh_interval_secs,
+    settings.casaos_host,
+    settings.casaos_port,
+    settings.casaos_use_https,
+    settings.casaos_username,
+    settings.casaos_password,
+    settings.casaos_token,
+  ]);
+
+  // Visibility-aware SystemInsights telemetry polling ONLY while ControlCenter or ScreenSaver is open
+  useEffect(() => {
+    if (!isControlCenterOpen && !isScreenSaverOpen) {
+      return;
+    }
+
+    let active = true;
+    let timerId: number | null = null;
+    const intervalMs = Math.max(2, settings.telemetry_interval_secs) * 1000;
+
+    const pollTelemetry = () => {
+      if (!active || document.hidden) return;
+      void refreshInsights();
+    };
+
+    const startPolling = () => {
+      if (timerId !== null) window.clearInterval(timerId);
+      if (document.hidden) {
+        timerId = null;
+        return;
+      }
+      pollTelemetry();
+      timerId = window.setInterval(pollTelemetry, intervalMs);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (timerId !== null) {
+          window.clearInterval(timerId);
+          timerId = null;
+        }
+      } else {
+        startPolling();
+      }
+    };
+
+    startPolling();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      active = false;
+      if (timerId !== null) window.clearInterval(timerId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [
+    isControlCenterOpen,
+    isScreenSaverOpen,
+    settings.telemetry_interval_secs,
+    refreshInsights,
+  ]);
+
+  // One-shot telemetry fetch when AppSwitcher opens (zero idle polling)
+  useEffect(() => {
+    if (isSwitcherOpen) {
+      void refreshInsights();
+    }
+  }, [isSwitcherOpen, refreshInsights]);
+
+  const clearLaunchTimers = useCallback(() => {
+    if (launchPressTimerRef.current !== null) {
+      window.clearTimeout(launchPressTimerRef.current);
+      launchPressTimerRef.current = null;
+    }
+    if (launchInvokeTimerRef.current !== null) {
+      window.clearTimeout(launchInvokeTimerRef.current);
+      launchInvokeTimerRef.current = null;
+    }
+    if (launchExpandTimerRef.current !== null) {
+      window.clearTimeout(launchExpandTimerRef.current);
+      launchExpandTimerRef.current = null;
+    }
+    if (launchSettleTimerRef.current !== null) {
+      window.clearTimeout(launchSettleTimerRef.current);
+      launchSettleTimerRef.current = null;
+    }
+    if (launchReturnTimerRef.current !== null) {
+      window.clearTimeout(launchReturnTimerRef.current);
+      launchReturnTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearLaunchTimers();
+  }, [clearLaunchTimers]);
+
+  const startReturnTransition = useCallback(() => {
+    if (returningStartedRef.current) return;
+    returningStartedRef.current = true;
+
+    if (launchPressTimerRef.current !== null) {
+      window.clearTimeout(launchPressTimerRef.current);
+      launchPressTimerRef.current = null;
+    }
+    if (launchInvokeTimerRef.current !== null) {
+      window.clearTimeout(launchInvokeTimerRef.current);
+      launchInvokeTimerRef.current = null;
+    }
+    if (launchExpandTimerRef.current !== null) {
+      window.clearTimeout(launchExpandTimerRef.current);
+      launchExpandTimerRef.current = null;
+    }
+    if (launchSettleTimerRef.current !== null) {
+      window.clearTimeout(launchSettleTimerRef.current);
+      launchSettleTimerRef.current = null;
+    }
+
+    setLaunchState((prev) =>
+      prev.phase === "idle" ? prev : { ...prev, phase: "returning" }
+    );
+
+    launchReturnTimerRef.current = window.setTimeout(() => {
+      launchReturnTimerRef.current = null;
+      setLaunchState(INITIAL_LAUNCH_STATE);
+    }, 300);
+  }, []);
+
+  const dismissLaunchTransition = useCallback(() => {
+    if (launchState.phase === "idle") return;
+    if (launchState.phase === "pressing") {
+      launchSeqRef.current += 1;
+      clearLaunchTimers();
+      setLaunchState(INITIAL_LAUNCH_STATE);
+      return;
+    }
+    startReturnTransition();
+  }, [launchState.phase, clearLaunchTimers, startReturnTransition]);
+
+  // Recovery listeners during active_external launch phase
+  useEffect(() => {
+    if (launchState.phase !== "active_external" || !launchState.app) {
+      return;
+    }
+
+    const activeAppId = launchState.app.id;
+
+    const onWindowBlur = () => {
+      windowBlurredRef.current = true;
+    };
+
+    const onWindowFocus = () => {
+      if (windowBlurredRef.current) {
+        startReturnTransition();
+      }
+    };
+
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("focus", onWindowFocus);
+
+    // Safety settle timer if the launched app didn't steal focus (e.g. browser preview tab)
+    launchSettleTimerRef.current = window.setTimeout(() => {
+      launchSettleTimerRef.current = null;
+      if (!windowBlurredRef.current) {
+        startReturnTransition();
+      }
+    }, 1300);
+
+    let disposed = false;
+    let unlistenFn: (() => void) | null = null;
+
+    if (isTauriRuntime()) {
+      import("@tauri-apps/api/event")
+        .then(({ listen }) =>
+          listen<{ appId?: string }>("hometv://app-exited", (event) => {
+            if (disposed) return;
+            if (!event.payload?.appId || event.payload.appId === activeAppId) {
+              startReturnTransition();
+            }
+          })
+        )
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+          } else {
+            unlistenFn = unlisten;
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      disposed = true;
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("focus", onWindowFocus);
+      if (launchSettleTimerRef.current !== null) {
+        window.clearTimeout(launchSettleTimerRef.current);
+        launchSettleTimerRef.current = null;
+      }
+      if (unlistenFn) {
+        unlistenFn();
+      }
+    };
+  }, [launchState.phase, launchState.app, startReturnTransition]);
+
+  // Centralized surface priority stack (covers both booting & exiting splash phases)
+  const activeSurface: ActiveSurface =
+    splashPhase !== "done"
+      ? "splash"
+      : isScreenSaverOpen
+        ? "screensaver"
+        : launchState.phase !== "idle"
+          ? "launch"
+          : isAddModalOpen || isSettingsOpen
+            ? "modal"
+            : isCasaosOpen
+              ? "casaos"
+              : isSwitcherOpen
+                ? "switcher"
+                : isControlCenterOpen
+                  ? "control_center"
+                  : "launcher";
+
+  const activeOverlayRef =
+    activeSurface === "modal"
+      ? modalOverlayRef
+      : activeSurface === "casaos"
+        ? casaosOverlayRef
+        : activeSurface === "switcher"
+          ? switcherOverlayRef
+          : activeSurface === "control_center"
+            ? controlCenterOverlayRef
+            : undefined;
+
+  const { resetIdle } = useIdleTimer({
+    enabled:
+      settings.screensaver_enabled &&
+      activeSurface === "launcher" &&
+      !loading,
+    idleMinutes: settings.screensaver_idle_minutes,
+    onIdle: () => {
+      setIsControlCenterOpen(false);
+      setIsSwitcherOpen(false);
+      setIsCasaosOpen(false);
+      setIsScreenSaverOpen(true);
+    },
+  });
+
+  const handleDismissScreenSaver = useCallback(() => {
+    setIsScreenSaverOpen(false);
+    resetIdle();
+  }, [resetIdle]);
 
   const handleSettingsChange = useCallback(
-    (next: AppSettings) => {
+    async (next: AppSettings) => {
+      const casaosChanged =
+        next.casaos_port !== settings.casaos_port ||
+        next.casaos_host !== settings.casaos_host ||
+        next.casaos_use_https !== settings.casaos_use_https ||
+        next.casaos_username !== settings.casaos_username ||
+        next.casaos_password !== settings.casaos_password ||
+        next.casaos_token !== settings.casaos_token;
       setSettings(next);
-      saveSettings(next).catch((err) =>
-        showToast(`Errore salvataggio impostazioni: ${err}`, true)
-      );
+      try {
+        const saved = await saveSettings(next);
+        setSettings(saved);
+        if (casaosChanged) {
+          void checkSystemStatus().then(setStatus).catch(() => {});
+          if (isControlCenterOpen || isScreenSaverOpen || isSwitcherOpen) {
+            void refreshInsights();
+          }
+          if (isCasaosOpenRef.current) {
+            void refreshCasaosOverview();
+          }
+        }
+      } catch (err) {
+        showToast(`Errore salvataggio impostazioni: ${err}`, true);
+      }
     },
-    [showToast]
+    [
+      settings.casaos_port,
+      settings.casaos_host,
+      settings.casaos_use_https,
+      settings.casaos_username,
+      settings.casaos_password,
+      settings.casaos_token,
+      isControlCenterOpen,
+      isScreenSaverOpen,
+      isSwitcherOpen,
+      refreshInsights,
+      refreshCasaosOverview,
+      showToast,
+    ]
+  );
+
+  const handleAppsRestored = useCallback(
+    (restoredApps: AppEntry[], restoredSettings: AppSettings) => {
+      setApps(restoredApps);
+      setSettings(restoredSettings);
+      const nextVisible = applyAppOrderAndVisibility(
+        restoredApps,
+        restoredSettings.app_order,
+        restoredSettings.hidden_app_ids
+      );
+      setFocusedIndex((prev) => Math.max(0, Math.min(prev, nextVisible.length)));
+    },
+    []
   );
 
   const handleReplayStartup = useCallback(() => {
+    setIsSettingsOpen(false);
+    setIsCasaosOpen(false);
+    setIsControlCenterOpen(false);
+    setIsSwitcherOpen(false);
     setSplashKey((k) => k + 1);
     setSplashPhase("booting");
   }, []);
 
-  const openModalOnTab = useCallback((tab: AddModalTab) => {
+  const openModalOnTab = useCallback((tab: AddModalTab, query = "") => {
     setIsSettingsOpen(false);
+    setIsCasaosOpen(false);
+    setIsControlCenterOpen(false);
+    setIsSwitcherOpen(false);
     setModalInitialTab(tab);
+    setModalInitialSearchQuery(query);
     setIsAddModalOpen(true);
   }, []);
 
@@ -172,26 +717,202 @@ export const App: React.FC = () => {
     openModalOnTab("store");
   }, [openModalOnTab]);
 
+  const handleOpenStoreWithQuery = useCallback(
+    (query: string) => {
+      openModalOnTab("store", query);
+    },
+    [openModalOnTab]
+  );
+
   const handleOpenSettings = useCallback(() => {
     setIsAddModalOpen(false);
+    setIsCasaosOpen(false);
+    setIsControlCenterOpen(false);
+    setIsSwitcherOpen(false);
     setIsSettingsOpen(true);
   }, []);
 
+  const handleOpenCasaos = useCallback(() => {
+    setIsAddModalOpen(false);
+    setIsSettingsOpen(false);
+    setIsControlCenterOpen(false);
+    setIsSwitcherOpen(false);
+    setIsCasaosOpen(true);
+  }, []);
+
+  const handleCloseCasaos = useCallback(() => {
+    setIsCasaosOpen(false);
+  }, []);
+
+  const handleOpenSearch = useCallback(() => {
+    setIsAddModalOpen(false);
+    setIsSettingsOpen(false);
+    setIsCasaosOpen(false);
+    setIsControlCenterOpen(false);
+    setIsSwitcherOpen(true);
+  }, []);
+
+  const handleOpenControlCenter = useCallback(() => {
+    setIsAddModalOpen(false);
+    setIsSettingsOpen(false);
+    setIsCasaosOpen(false);
+    setIsSwitcherOpen(false);
+    setIsControlCenterOpen(true);
+  }, []);
+
+  const handleOpenScreenSaver = useCallback(() => {
+    setIsAddModalOpen(false);
+    setIsSettingsOpen(false);
+    setIsCasaosOpen(false);
+    setIsControlCenterOpen(false);
+    setIsSwitcherOpen(false);
+    setIsScreenSaverOpen(true);
+  }, []);
+
+  const handleCasaosAppAction = useCallback(
+    async (app: CasaAppItem, action: CasaAppAction) => {
+      if (casaosActionInFlight[app.id]) return;
+      setCasaosActionInFlight((prev) => ({ ...prev, [app.id]: action }));
+      try {
+        const res = await casaosAppAction(app.id, action, app.is_compose);
+        showToast(res.message, !res.success);
+        await Promise.allSettled([
+          refreshCasaosOverview(),
+          checkSystemStatus().then(setStatus),
+          refreshInsights(),
+        ]);
+      } catch (err) {
+        showToast(String(err), true);
+      } finally {
+        setCasaosActionInFlight((prev) => {
+          const next = { ...prev };
+          delete next[app.id];
+          return next;
+        });
+      }
+    },
+    [
+      casaosActionInFlight,
+      refreshCasaosOverview,
+      refreshInsights,
+      showToast,
+    ]
+  );
+
+  const handleLaunchCasaosUi = useCallback(async () => {
+    try {
+      const msg = await launchCasaosUi();
+      showToast(msg);
+    } catch (err) {
+      showToast(String(err), true);
+    }
+  }, [showToast]);
+
   const columns = resolveColumns(settings.grid_columns, viewportWidth);
-  const totalItems = apps.length + 1;
-  const isAddTileFocused = focusedIndex === apps.length;
-  const selectedApp = !isAddTileFocused ? apps[focusedIndex] ?? null : null;
+  const totalItems = visibleApps.length + 1;
+  const isAddTileFocused = focusedIndex === visibleApps.length;
+  const selectedApp = !isAddTileFocused
+    ? visibleApps[focusedIndex] ?? null
+    : null;
 
   const handleLaunch = useCallback(
     async (entry: AppEntry) => {
-      try {
-        const msg = await launchApp(entry);
-        showToast(msg);
-      } catch (err) {
-        showToast(String(err), true);
+      setRecentApps(recordRecentApp(entry.id));
+
+      const useTransition =
+        settings.animations_enabled &&
+        settings.launch_transition &&
+        !prefersReducedMotion();
+
+      if (!useTransition) {
+        try {
+          const msg = await launchApp(entry);
+          showToast(msg);
+        } catch (err) {
+          showToast(String(err), true);
+        }
+        return;
       }
+
+      if (launchState.phase !== "idle") return;
+
+      clearLaunchTimers();
+      launchSeqRef.current += 1;
+      const seq = launchSeqRef.current;
+      windowBlurredRef.current = false;
+      returningStartedRef.current = false;
+
+      const originRect = findCardRect(entry.id);
+      setLaunchState({
+        phase: "pressing",
+        app: entry,
+        originRect,
+        error: null,
+      });
+
+      let launchFinished = false;
+      let launchFailed = false;
+      let expandFinished = false;
+
+      const tryEnterActiveExternal = () => {
+        if (launchSeqRef.current !== seq) return;
+        if (!expandFinished || !launchFinished || launchFailed) return;
+        setLaunchState((prev) =>
+          prev.phase === "expanding"
+            ? { ...prev, phase: "active_external" }
+            : prev
+        );
+      };
+
+      launchPressTimerRef.current = window.setTimeout(() => {
+        launchPressTimerRef.current = null;
+        if (launchSeqRef.current !== seq) return;
+
+        setLaunchState((prev) =>
+          prev.phase === "pressing" ? { ...prev, phase: "expanding" } : prev
+        );
+
+        launchExpandTimerRef.current = window.setTimeout(() => {
+          launchExpandTimerRef.current = null;
+          expandFinished = true;
+          tryEnterActiveExternal();
+        }, 360);
+
+        launchInvokeTimerRef.current = window.setTimeout(() => {
+          launchInvokeTimerRef.current = null;
+          if (launchSeqRef.current !== seq) return;
+
+          launchApp(entry)
+            .then((msg) => {
+              if (launchSeqRef.current !== seq) return;
+              launchFinished = true;
+              showToast(msg);
+              tryEnterActiveExternal();
+            })
+            .catch((err) => {
+              if (launchSeqRef.current !== seq) return;
+              launchFinished = true;
+              launchFailed = true;
+              const errMsg = String(err);
+              showToast(errMsg, true);
+              setLaunchState((prev) => ({ ...prev, error: errMsg }));
+              window.setTimeout(() => {
+                if (launchSeqRef.current === seq) {
+                  startReturnTransition();
+                }
+              }, 420);
+            });
+        }, 180);
+      }, 80);
     },
-    [showToast]
+    [
+      settings.animations_enabled,
+      settings.launch_transition,
+      launchState.phase,
+      clearLaunchTimers,
+      startReturnTransition,
+      showToast,
+    ]
   );
 
   const handleDelete = useCallback(
@@ -199,37 +920,59 @@ export const App: React.FC = () => {
       try {
         const updated = await deleteApp(entry.id);
         setApps(updated);
-        setFocusedIndex((prev) => Math.min(prev, updated.length));
+        setRecentApps(removeRecentApp(entry.id));
+        const nextVisible = applyAppOrderAndVisibility(
+          updated,
+          settings.app_order,
+          settings.hidden_app_ids
+        );
+        setFocusedIndex((prev) => Math.min(prev, nextVisible.length));
         showToast(`Rimossa '${entry.name}' da apps.json`);
       } catch (err) {
         showToast(String(err), true);
       }
     },
-    [showToast]
+    [settings.app_order, settings.hidden_app_ids, showToast]
   );
 
   const handleAddAppManual = useCallback(
     async (input: NewAppInput) => {
       const updated = await addApp(input);
       setApps(updated);
-      setFocusedIndex(Math.max(0, updated.length - 1));
+      const nextVisible = applyAppOrderAndVisibility(
+        updated,
+        settings.app_order,
+        settings.hidden_app_ids
+      );
+      setFocusedIndex(Math.max(0, nextVisible.length - 1));
+      setFocusZone("grid");
       showToast(`Aggiunta '${input.name}' a apps.json`);
     },
-    [showToast]
+    [settings.app_order, settings.hidden_app_ids, showToast]
   );
 
   const handleAppsSynced = useCallback(
     (updated: AppEntry[], message: string, focusLast = false) => {
       setApps(updated);
       if (focusLast && updated.length > 0) {
-        setFocusedIndex(updated.length - 1);
+        const nextVisible = applyAppOrderAndVisibility(
+          updated,
+          settings.app_order,
+          settings.hidden_app_ids
+        );
+        setFocusedIndex(Math.max(0, nextVisible.length - 1));
+        setFocusZone("grid");
       }
       showToast(message);
     },
-    [showToast]
+    [settings.app_order, settings.hidden_app_ids, showToast]
   );
 
-  const handleActivate = useCallback(() => {
+  const handleRemoveRecent = useCallback((appId: string) => {
+    setRecentApps(removeRecentApp(appId));
+  }, []);
+
+  const handleActivateGrid = useCallback(() => {
     if (isAddTileFocused) {
       handleOpenDefaultAdd();
       return;
@@ -239,21 +982,75 @@ export const App: React.FC = () => {
     }
   }, [isAddTileFocused, selectedApp, handleLaunch, handleOpenDefaultAdd]);
 
+  const handleActivateTopbar = useCallback(
+    (index: number) => {
+      switch (index) {
+        case 0:
+          handleOpenSearch();
+          break;
+        case 1:
+          handleOpenCasaos();
+          break;
+        case 2:
+          handleOpenStore();
+          break;
+        case 3:
+          handleOpenManualAdd();
+          break;
+        case 4:
+          handleOpenSettings();
+          break;
+        case 5:
+          handleOpenControlCenter();
+          break;
+      }
+    },
+    [
+      handleOpenSearch,
+      handleOpenCasaos,
+      handleOpenStore,
+      handleOpenManualAdd,
+      handleOpenSettings,
+      handleOpenControlCenter,
+    ]
+  );
+
   const handleEscape = useCallback(() => {
-    if (isSettingsOpen) {
+    if (launchState.phase !== "idle") {
+      dismissLaunchTransition();
+    } else if (isSettingsOpen) {
       setIsSettingsOpen(false);
     } else if (isAddModalOpen) {
       setIsAddModalOpen(false);
-    } else if (focusedIndex !== 0) {
-      setFocusedIndex(0);
+      setModalInitialSearchQuery("");
+    } else if (isCasaosOpen) {
+      setIsCasaosOpen(false);
+    } else if (isSwitcherOpen) {
+      setIsSwitcherOpen(false);
+    } else if (isControlCenterOpen) {
+      setIsControlCenterOpen(false);
+    } else {
+      setFocusZone("grid");
+      if (focusedIndex !== 0) {
+        setFocusedIndex(0);
+      }
     }
-  }, [isSettingsOpen, isAddModalOpen, focusedIndex]);
+  }, [
+    launchState.phase,
+    dismissLaunchTransition,
+    isSettingsOpen,
+    isAddModalOpen,
+    isCasaosOpen,
+    isSwitcherOpen,
+    isControlCenterOpen,
+    focusedIndex,
+  ]);
 
   const handleDeleteFocused = useCallback(() => {
-    if (selectedApp) {
+    if (focusZone === "grid" && selectedApp) {
       void handleDelete(selectedApp);
     }
-  }, [selectedApp, handleDelete]);
+  }, [focusZone, selectedApp, handleDelete]);
 
   const handleToggleFullscreen = useCallback(() => {
     toggleFullscreen().catch(() => {});
@@ -270,130 +1067,280 @@ export const App: React.FC = () => {
   const { gamepadConnected } = useNavigation({
     itemCount: totalItems,
     columns,
+    hasTopShelf: settings.show_top_shelf,
+    topbarCount: 6,
     focusedIndex,
     setFocusedIndex,
-    isModalOpen: isAddModalOpen || isSettingsOpen,
-    isSplashBlocking: splashPhase === "booting",
-    onActivate: handleActivate,
+    focusZone,
+    setFocusZone,
+    topbarIndex,
+    setTopbarIndex,
+    activeSurface,
+    activeOverlayRef,
+    casaosRef: casaosOverlayRef,
+    onActivateGrid: handleActivateGrid,
+    onActivateTopbar: handleActivateTopbar,
+    onActivateTopShelf: handleActivateGrid,
     onEscape: handleEscape,
     onOpenAdd: handleOpenDefaultAdd,
+    onOpenSearch: handleOpenSearch,
+    onOpenCasaos: handleOpenCasaos,
+    onCloseCasaos: handleCloseCasaos,
+    onOpenControlCenter: handleOpenControlCenter,
+    onOpenSettings: handleOpenSettings,
+    onOpenScreenSaver: handleOpenScreenSaver,
     onDeleteFocused: handleDeleteFocused,
     onToggleFullscreen: handleToggleFullscreen,
+    onDismissScreenSaver: handleDismissScreenSaver,
+    onGamepadActivity: resetIdle,
   });
 
   const accentOverride =
     settings.accent_mode === "custom" ? settings.custom_accent : undefined;
-  const ambientAccent =
-    accentOverride || selectedApp?.accent || "#38BDF8";
+  const ambientAccent = accentOverride || selectedApp?.accent || "#38BDF8";
+
+  const isLaunchingScaleDown =
+    settings.animations_enabled &&
+    settings.launch_transition &&
+    (launchState.phase === "expanding" ||
+      launchState.phase === "active_external");
 
   return (
     <div
-      data-glass={settings.glass_quality}
+      data-glass={
+        settings.reduced_effects ? "performance" : settings.glass_quality
+      }
+      data-motion={
+        !settings.animations_enabled ? "reduced" : settings.animation_intensity
+      }
+      data-effects={settings.reduced_effects ? "reduced" : "normal"}
+      data-density={settings.grid_density}
       className="relative h-screen w-screen flex flex-col overflow-hidden text-white"
     >
       {/* Customizable Wallpaper + Clock Depth Effect Layer */}
-      <DepthBackdrop accentColor={ambientAccent} settings={settings} />
-
-      {/* Top Liquid Glass Status Capsule */}
-      <StatusBar
-        status={status}
-        gamepadConnected={gamepadConnected}
-        showCompactClock={
-          settings.show_clock && settings.clock_style === "compact"
-        }
-        clock24h={settings.clock_24h}
-        onOpenStore={handleOpenStore}
-        onOpenAdd={handleOpenManualAdd}
-        onOpenSettings={handleOpenSettings}
+      <DepthBackdrop
+        accentColor={ambientAccent}
+        settings={settings}
+        reducedEffects={settings.reduced_effects}
+        animationIntensity={settings.animation_intensity}
       />
 
-      {/* Top Shelf: Selected App Highlight */}
-      {settings.show_top_shelf && (
-        <TopShelf
-          selectedApp={selectedApp}
-          isAddTileFocused={isAddTileFocused}
-          accentOverride={accentOverride}
-          onLaunchSelected={handleActivate}
-          onOpenAddModal={handleOpenDefaultAdd}
+      {/* Main Launcher Shell (scales gently during LaunchTransition) */}
+      <div
+        className="relative z-10 flex-1 flex flex-col min-h-0 will-change-[transform,opacity] transition-[transform,opacity] duration-300"
+        style={{
+          transform: isLaunchingScaleDown
+            ? "scale3d(0.95, 0.95, 1)"
+            : "scale3d(1, 1, 1)",
+          opacity: isLaunchingScaleDown ? 0.3 : 1,
+        }}
+      >
+        {/* Top Liquid Glass Status Capsule & 6-Pill Navigation */}
+        <StatusBar
+          status={status}
+          gamepadConnected={gamepadConnected}
+          showCompactClock={
+            settings.show_clock && settings.clock_style === "compact"
+          }
+          showClock={settings.show_clock}
+          showTopShelf={settings.show_top_shelf}
+          clock24h={settings.clock_24h}
+          casaosOnline={status.casaos_online}
+          activeZone={focusZone}
+          topbarIndex={topbarIndex}
+          onOpenSearch={handleOpenSearch}
+          onOpenCasaos={handleOpenCasaos}
+          onOpenStore={handleOpenStore}
+          onOpenAdd={handleOpenManualAdd}
+          onOpenSettings={handleOpenSettings}
+          onOpenControlCenter={handleOpenControlCenter}
+          onFocusTopbarItem={(idx) => {
+            setFocusZone("topbar");
+            setTopbarIndex(idx);
+          }}
+        />
+
+        {/* Top Shelf: Selected App Highlight */}
+        {settings.show_top_shelf && (
+          <TopShelf
+            selectedApp={selectedApp}
+            isAddTileFocused={isAddTileFocused}
+            isZoneFocused={focusZone === "topshelf"}
+            accentOverride={accentOverride}
+            animationsEnabled={settings.animations_enabled}
+            reducedEffects={settings.reduced_effects}
+            casaosOnline={status.casaos_online}
+            onFocusZone={() => setFocusZone("topshelf")}
+            onLaunchSelected={handleActivateGrid}
+            onOpenAddModal={handleOpenDefaultAdd}
+            onOpenCasaos={handleOpenCasaos}
+          />
+        )}
+
+        {/* Bottom Grid of 16:9 Liquid Glass Cards */}
+        <main
+          aria-label="Applicazioni"
+          className={`relative z-20 flex-1 overflow-y-auto tv-scroll tv-grid-scrollport ${
+            settings.show_top_shelf ? "pt-6" : "pt-8"
+          }`}
+        >
+          <div
+            className={`grid ${gridClassForMode(settings.grid_columns)} tv-grid`}
+          >
+            {visibleApps.map((app, index) => (
+              <AppCard
+                key={app.id}
+                app={app}
+                isFocused={focusZone === "grid" && focusedIndex === index}
+                showLabel={settings.show_card_labels}
+                accentOverride={accentOverride}
+                animationsEnabled={settings.animations_enabled}
+                animationIntensity={settings.animation_intensity}
+                reducedEffects={settings.reduced_effects}
+                parallaxTilt={settings.card_parallax_tilt}
+                onFocus={() => {
+                  setFocusZone("grid");
+                  setFocusedIndex(index);
+                }}
+                onActivate={() => void handleLaunch(app)}
+                onDelete={(entry) => void handleDelete(entry)}
+              />
+            ))}
+
+            <AddAppCard
+              isFocused={focusZone === "grid" && isAddTileFocused}
+              showLabel={settings.show_card_labels}
+              animationsEnabled={settings.animations_enabled}
+              animationIntensity={settings.animation_intensity}
+              reducedEffects={settings.reduced_effects}
+              onFocus={() => {
+                setFocusZone("grid");
+                setFocusedIndex(visibleApps.length);
+              }}
+              onActivate={handleOpenDefaultAdd}
+            />
+          </div>
+        </main>
+
+        {/* Subtle Bottom Hints */}
+        {settings.show_hints_bar && (
+          <footer className="relative z-20 flex items-center justify-between gap-4 px-6 sm:px-8 lg:px-14 py-2.5 text-[11px] text-white/55">
+            <div className="flex items-center gap-x-4 gap-y-1 flex-wrap">
+              <span>↑↓←→ / Stick: Naviga</span>
+              <span>Invio / Pad A: Avvia</span>
+              <span>H: CasaOS</span>
+              <span>/ o Pad X: Cerca</span>
+              <span>C o Menu: Centro di Controllo</span>
+              <span>S: Impostazioni</span>
+              <span>L: Salvaschermo</span>
+            </div>
+            <span className="shrink-0">F11: Schermo intero</span>
+          </footer>
+        )}
+      </div>
+
+      {/* Collapsible Apple tvOS Control Center Drawer */}
+      {isControlCenterOpen && (
+        <div ref={controlCenterOverlayRef}>
+          <ControlCenter
+            isOpen={isControlCenterOpen}
+            settings={settings}
+            status={status}
+            insights={insights}
+            insightsLoading={insightsLoading}
+            onClose={() => setIsControlCenterOpen(false)}
+            onRefreshInsights={() => void refreshInsights()}
+            onToggleFullscreen={handleToggleFullscreen}
+            onOpenScreenSaver={handleOpenScreenSaver}
+            onOpenSwitcher={handleOpenSearch}
+            onOpenSettings={handleOpenSettings}
+            onOpenCasaos={handleOpenCasaos}
+            onChangeSettings={(next) => void handleSettingsChange(next)}
+          />
+        </div>
+      )}
+
+      {/* tvOS App Switcher & Quick Search */}
+      {isSwitcherOpen && (
+        <div ref={switcherOverlayRef}>
+          <AppSwitcher
+            isOpen={isSwitcherOpen}
+            apps={visibleApps}
+            recentApps={recentApps}
+            services={insights?.services ?? []}
+            onClose={() => setIsSwitcherOpen(false)}
+            onLaunchApp={(app) => void handleLaunch(app)}
+            onRemoveRecent={handleRemoveRecent}
+            onOpenStoreWithQuery={handleOpenStoreWithQuery}
+          />
+        </div>
+      )}
+
+      {/* Custom Server-Managed CasaOS Screen */}
+      {isCasaosOpen && (
+        <CasaOSScreen
+          isOpen={isCasaosOpen}
+          isTopSurface={activeSurface === "casaos"}
+          panelRef={casaosOverlayRef}
+          settings={settings}
+          overview={casaosOverview}
+          loading={casaosLoading}
+          actionInFlight={casaosActionInFlight}
+          onRefresh={() => void refreshCasaosOverview()}
+          onAction={handleCasaosAppAction}
+          onLaunchWebUi={() => void handleLaunchCasaosUi()}
+          onOpenSettings={handleOpenSettings}
+          onClose={handleCloseCasaos}
         />
       )}
 
-      {/* Bottom Grid of 16:9 Liquid Glass Cards (generous top/side padding so focus glow never clips) */}
-      <main
-        aria-label="Applicazioni"
-        className={`relative z-20 flex-1 overflow-y-auto tv-scroll px-10 lg:px-14 pb-12 ${
-          settings.show_top_shelf ? "pt-6" : "pt-14"
-        }`}
-      >
-        <div
-          className={`grid ${gridClassForMode(settings.grid_columns)} gap-6 lg:gap-7`}
-        >
-          {apps.map((app, index) => (
-            <AppCard
-              key={app.id}
-              app={app}
-              isFocused={focusedIndex === index}
-              showLabel={settings.show_card_labels}
-              accentOverride={accentOverride}
-              onFocus={() => setFocusedIndex(index)}
-              onActivate={() => void handleLaunch(app)}
-              onDelete={(entry) => void handleDelete(entry)}
-            />
-          ))}
+      {/* Unified Store / .desktop Importer / Manual Add Modal & Settings Modal */}
+      {(isAddModalOpen || isSettingsOpen) && (
+        <div ref={modalOverlayRef}>
+          <AddAppModal
+            isOpen={isAddModalOpen}
+            initialTab={modalInitialTab}
+            initialSearchQuery={modalInitialSearchQuery}
+            existingApps={apps}
+            onClose={() => {
+              setIsAddModalOpen(false);
+              setModalInitialSearchQuery("");
+            }}
+            onSubmitManual={handleAddAppManual}
+            onAppsSynced={handleAppsSynced}
+          />
 
-          <AddAppCard
-            isFocused={isAddTileFocused}
-            showLabel={settings.show_card_labels}
-            onFocus={() => setFocusedIndex(apps.length)}
-            onActivate={handleOpenDefaultAdd}
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            settings={settings}
+            configPath={status.config_path}
+            apps={apps}
+            onClose={() => setIsSettingsOpen(false)}
+            onChange={(next) => void handleSettingsChange(next)}
+            onAppsRestored={handleAppsRestored}
+            onOpenCasaosScreen={handleOpenCasaos}
+            onReplayStartup={handleReplayStartup}
+            onStartScreenSaver={handleOpenScreenSaver}
           />
         </div>
-      </main>
-
-      {/* Subtle Bottom Hints */}
-      {settings.show_hints_bar && (
-        <footer className="relative z-20 flex items-center justify-between px-10 lg:px-14 py-2.5 text-[11px] text-white/55">
-          <div className="flex items-center gap-4 flex-wrap">
-            <span>↑↓←→ / Stick: Naviga</span>
-            <span>Invio / A: Avvia</span>
-            <span>Esc / B: Indietro</span>
-            <span>A / Y: Store</span>
-            <span>S: Impostazioni</span>
-          </div>
-          <span>F11: Schermo intero</span>
-        </footer>
       )}
 
-      {/* Liquid Glass Toast */}
-      {toast && (
-        <div
-          role="status"
-          className={`fixed bottom-12 left-1/2 -translate-x-1/2 z-40 liquid-glass-pill px-5 py-2.5 rounded-full text-sm font-medium animate-shelf-in ${
-            toast.isError ? "text-rose-200 border-rose-400/45" : "text-white"
-          }`}
-        >
-          {toast.message}
-        </div>
-      )}
-
-      {/* Unified Store / .desktop Importer / Manual Add Modal */}
-      <AddAppModal
-        isOpen={isAddModalOpen}
-        initialTab={modalInitialTab}
-        existingApps={apps}
-        onClose={() => setIsAddModalOpen(false)}
-        onSubmitManual={handleAddAppManual}
-        onAppsSynced={handleAppsSynced}
+      {/* Cinematic Apple tvOS App Launch Transition */}
+      <LaunchTransition
+        state={launchState}
+        settings={settings}
+        reducedEffects={settings.reduced_effects}
+        animationIntensity={settings.animation_intensity}
+        onDismiss={dismissLaunchTransition}
       />
 
-      {/* Customizable Settings Modal */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
+      {/* Fullscreen Aerial Idle Screen Saver */}
+      <ScreenSaver
+        isOpen={isScreenSaverOpen}
         settings={settings}
-        configPath={status.config_path}
-        onClose={() => setIsSettingsOpen(false)}
-        onChange={handleSettingsChange}
-        onReplayStartup={handleReplayStartup}
+        status={status}
+        insights={insights}
+        onExit={handleDismissScreenSaver}
       />
 
       {/* Apple tvOS × Gemini Intelligence Startup Splash */}
@@ -401,9 +1348,23 @@ export const App: React.FC = () => {
         <StartupSplash
           key={splashKey}
           styleVariant={settings.startup_style}
+          reducedEffects={settings.reduced_effects}
+          animationIntensity={settings.animation_intensity}
           onBeginExit={handleSplashBeginExit}
           onComplete={handleSplashComplete}
         />
+      )}
+
+      {/* Liquid Glass Toast (z-[60] above modals, drawers, screensaver & splash) */}
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-12 left-1/2 -translate-x-1/2 z-[60] liquid-glass-pill px-5 py-2.5 rounded-full text-sm font-medium animate-shelf-in ${
+            toast.isError ? "text-rose-200 border-rose-400/45" : "text-white"
+          }`}
+        >
+          {toast.message}
+        </div>
       )}
     </div>
   );

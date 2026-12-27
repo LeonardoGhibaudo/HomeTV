@@ -137,6 +137,10 @@ export type GlassQuality = "ultra" | "balanced" | "performance";
 export type AccentMode = "auto" | "custom";
 export type GridColumnsMode = "auto" | "3" | "4" | "5";
 export type StartupStyle = "gemini_tvos" | "minimal";
+export type ScreensaverStyle = "aerial" | "dynamic" | "minimal" | "dashboard";
+export type ScreensaverDateFormat = "long" | "compact" | "numeric";
+export type AnimationIntensity = "full" | "balanced" | "minimal";
+export type GridDensity = "compact" | "comfortable" | "large";
 
 export interface AppSettings {
   wallpaper_preset: WallpaperPresetId;
@@ -157,6 +161,29 @@ export interface AppSettings {
   startup_style: StartupStyle;
   start_fullscreen: boolean;
   casaos_port: number;
+  casaos_host: string;
+  casaos_use_https: boolean;
+  casaos_username: string;
+  casaos_password: string;
+  casaos_token: string;
+  casaos_refresh_interval_secs: number;
+  animations_enabled: boolean;
+  animation_intensity: AnimationIntensity;
+  reduced_effects: boolean;
+  grid_density: GridDensity;
+  card_parallax_tilt: boolean;
+  launch_transition: boolean;
+  screensaver_enabled: boolean;
+  screensaver_idle_minutes: number;
+  screensaver_style: ScreensaverStyle;
+  screensaver_show_clock: boolean;
+  screensaver_date_format: ScreensaverDateFormat;
+  screensaver_show_insights: boolean;
+  screensaver_show_services: boolean;
+  telemetry_interval_secs: number;
+  status_poll_interval_secs: number;
+  app_order: string[];
+  hidden_app_ids: string[];
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -178,6 +205,29 @@ export const DEFAULT_SETTINGS: AppSettings = {
   startup_style: "gemini_tvos",
   start_fullscreen: true,
   casaos_port: 80,
+  casaos_host: "127.0.0.1",
+  casaos_use_https: false,
+  casaos_username: "",
+  casaos_password: "",
+  casaos_token: "",
+  casaos_refresh_interval_secs: 15,
+  animations_enabled: true,
+  animation_intensity: "full",
+  reduced_effects: false,
+  grid_density: "comfortable",
+  card_parallax_tilt: true,
+  launch_transition: true,
+  screensaver_enabled: true,
+  screensaver_idle_minutes: 5,
+  screensaver_style: "aerial",
+  screensaver_show_clock: true,
+  screensaver_date_format: "long",
+  screensaver_show_insights: true,
+  screensaver_show_services: true,
+  telemetry_interval_secs: 5,
+  status_poll_interval_secs: 20,
+  app_order: [],
+  hidden_app_ids: [],
 };
 
 export interface WallpaperPresetMeta {
@@ -185,6 +235,8 @@ export interface WallpaperPresetMeta {
   name: string;
   subtitle: string;
   preview: string;
+  imageSrc: string;
+  depthFgSrc?: string;
   supportsDepth: boolean;
 }
 
@@ -194,41 +246,256 @@ export const WALLPAPER_PRESETS: WallpaperPresetMeta[] = [
     name: "Tokyo Twilight",
     subtitle: "Aerial photo · Depth Effect",
     preview: "url('/tokyo-bg.jpg') center/cover no-repeat",
+    imageSrc: "/tokyo-bg.jpg",
+    depthFgSrc: "/tokyo-tower-fg.png",
     supportsDepth: true,
   },
   {
     id: "kyoto-neon",
     name: "Kyoto Neon Rain",
-    subtitle: "Warm crimson & indigo mist",
-    preview:
-      "radial-gradient(ellipse 70% 60% at 75% 22%, rgba(244,63,94,0.52), transparent 62%), radial-gradient(ellipse 65% 55% at 20% 75%, rgba(99,102,241,0.45), transparent 64%), linear-gradient(160deg, #0b0716 0%, #170d26 52%, #070912 100%)",
+    subtitle: "Lantern alley · Night rain",
+    preview: "url('/wallpapers/kyoto-neon.jpg') center/cover no-repeat",
+    imageSrc: "/wallpapers/kyoto-neon.jpg",
     supportsDepth: false,
   },
   {
     id: "fuji-aurora",
     name: "Fuji Aurora",
-    subtitle: "Gemini cyan & violet glow",
-    preview:
-      "radial-gradient(ellipse 75% 52% at 68% 18%, rgba(36,193,224,0.48), transparent 60%), radial-gradient(ellipse 60% 50% at 28% 34%, rgba(155,114,203,0.46), transparent 64%), linear-gradient(175deg, #050d1a 0%, #0b132b 52%, #05070e 100%)",
+    subtitle: "Mt. Fuji · Aurora borealis",
+    preview: "url('/wallpapers/fuji-aurora.jpg') center/cover no-repeat",
+    imageSrc: "/wallpapers/fuji-aurora.jpg",
     supportsDepth: false,
   },
   {
     id: "midnight-ocean",
     name: "Midnight Pacific",
-    subtitle: "Deep slate & sapphire",
-    preview:
-      "radial-gradient(ellipse 75% 55% at 80% 15%, rgba(56,189,248,0.36), transparent 64%), radial-gradient(ellipse 65% 50% at 15% 80%, rgba(14,116,144,0.38), transparent 62%), linear-gradient(180deg, #040b14 0%, #081829 55%, #03070e 100%)",
+    subtitle: "Pacific cliffs · Moonlight",
+    preview: "url('/wallpapers/midnight-ocean.jpg') center/cover no-repeat",
+    imageSrc: "/wallpapers/midnight-ocean.jpg",
     supportsDepth: false,
   },
   {
     id: "obsidian-prism",
     name: "Obsidian Minimal",
-    subtitle: "Ultra-dark · OLED friendly",
-    preview:
-      "radial-gradient(ellipse 65% 45% at 50% 0%, rgba(148,163,184,0.2), transparent 62%), linear-gradient(180deg, #0a0c12 0%, #05060a 65%, #020306 100%)",
+    subtitle: "Volcanic basalt · OLED dark",
+    preview: "url('/wallpapers/obsidian-prism.jpg') center/cover no-repeat",
+    imageSrc: "/wallpapers/obsidian-prism.jpg",
     supportsDepth: false,
   },
 ];
+
+export type FocusZone = "topbar" | "topshelf" | "grid";
+
+export type ActiveSurface =
+  | "splash"
+  | "screensaver"
+  | "launch"
+  | "modal"
+  | "casaos"
+  | "switcher"
+  | "control_center"
+  | "launcher";
+
+export type LaunchTransitionPhase =
+  | "idle"
+  | "pressing"
+  | "expanding"
+  | "active_external"
+  | "returning";
+
+export interface LaunchTransitionState {
+  phase: LaunchTransitionPhase;
+  app: AppEntry | null;
+  originRect: { left: number; top: number; width: number; height: number } | null;
+  error: string | null;
+}
+
+export interface CasaServiceStatus {
+  id: string;
+  name: string;
+  status: "running" | "stopped" | "degraded";
+  source: "casaos" | "docker" | "systemd" | "port";
+  port?: number;
+  details?: string;
+}
+
+export interface SystemInsights {
+  cpu_percent: number;
+  cpu_temp_c?: number;
+  load_1m: number;
+  cpu_cores: number;
+  ram_used_mb: number;
+  ram_total_mb: number;
+  ram_percent: number;
+  net_rx_bytes_per_sec: number;
+  net_tx_bytes_per_sec: number;
+  uptime_secs: number;
+  hostname: string;
+  os: string;
+  network_online: boolean;
+  casaos_online: boolean;
+  services: CasaServiceStatus[];
+  source: string;
+}
+
+export type CasaConnectionStatus =
+  | "online"
+  | "offline"
+  | "unauthenticated"
+  | "error";
+
+export type CasaAppAction = "start" | "stop" | "restart";
+
+export interface CasaPortMapping {
+  host_port?: number;
+  container_port?: number;
+  protocol: string;
+}
+
+export interface CasaAppItem {
+  id: string;
+  name: string;
+  title: string;
+  status: string;
+  state_raw: string;
+  image?: string;
+  icon?: string;
+  port?: number;
+  ports: CasaPortMapping[];
+  web_url?: string;
+  is_compose: boolean;
+  cpu_percent?: number;
+  memory_mb?: number;
+  details?: string;
+}
+
+export interface CasaDiskInfo {
+  id: string;
+  name: string;
+  mount_point: string;
+  filesystem?: string;
+  total_bytes: number;
+  used_bytes: number;
+  available_bytes: number;
+  used_percent: number;
+  health?: string;
+  model?: string;
+}
+
+export interface CasaNetInterface {
+  name: string;
+  state: string;
+  ipv4?: string;
+  rx_bytes_per_sec: number;
+  tx_bytes_per_sec: number;
+}
+
+export interface CasaPortInfo {
+  port: number;
+  protocol: string;
+  app_name: string;
+  state: string;
+}
+
+export interface CasaNetworkInfo {
+  interfaces: CasaNetInterface[];
+  ports: CasaPortInfo[];
+}
+
+export interface CasaOverview {
+  connection_status: CasaConnectionStatus;
+  latency_ms?: number;
+  server_url: string;
+  casaos_version?: string;
+  hostname?: string;
+  os?: string;
+  uptime_secs?: number;
+  cpu_percent?: number;
+  cpu_temp_c?: number;
+  ram_used_mb?: number;
+  ram_total_mb?: number;
+  ram_percent?: number;
+  apps: CasaAppItem[];
+  services: CasaServiceStatus[];
+  disks: CasaDiskInfo[];
+  network: CasaNetworkInfo;
+  fetched_at_ms: number;
+  error_message?: string;
+}
+
+export interface CasaConnectionConfigInput {
+  host: string;
+  port: number;
+  use_https?: boolean;
+  username?: string;
+  password?: string;
+  token?: string;
+}
+
+export interface CasaConnectionTestResult {
+  status: CasaConnectionStatus;
+  reachable: boolean;
+  authenticated: boolean;
+  latency_ms?: number;
+  server_url: string;
+  version?: string;
+  message: string;
+}
+
+export interface CasaActionResult {
+  success: boolean;
+  app_id: string;
+  action: string;
+  new_status: string;
+  message: string;
+}
+
+export interface SettingsBackup {
+  schema_version: number;
+  exported_at_ms: number;
+  settings: AppSettings;
+  apps?: AppEntry[];
+}
+
+export interface SettingsBackupImportResult {
+  settings: AppSettings;
+  apps: AppEntry[];
+  apps_restored: boolean;
+  message: string;
+}
+
+export interface DiagnosticCheck {
+  id: string;
+  label: string;
+  status: "ok" | "warn" | "error";
+  detail: string;
+}
+
+export interface SystemDiagnostics {
+  timestamp_ms: number;
+  hostname: string;
+  os: string;
+  config_dir: string;
+  apps_count: number;
+  visible_apps_count: number;
+  hidden_apps_count: number;
+  kiosk_browser_found: boolean;
+  kiosk_browser_path?: string;
+  installer_summary: string;
+  network_online: boolean;
+  casaos_url: string;
+  casaos_status: CasaConnectionStatus;
+  casaos_latency_ms?: number;
+  cpu_percent: number;
+  ram_percent: number;
+  cpu_temp_c?: number;
+  checks: DiagnosticCheck[];
+}
+
+export interface RecentAppEntry {
+  appId: string;
+  launchedAt: number;
+}
 
 export const SMART_TV_USER_AGENT =
   "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36";

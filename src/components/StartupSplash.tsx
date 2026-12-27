@@ -1,15 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { StartupStyle } from "../types";
+import { AnimationIntensity, StartupStyle } from "../types";
 
 interface StartupSplashProps {
   styleVariant?: StartupStyle;
+  reducedEffects?: boolean;
+  animationIntensity?: AnimationIntensity;
   onBeginExit: () => void;
   onComplete: () => void;
 }
 
 const GEMINI_BOOT_MS = 2550;
 const MINIMAL_BOOT_MS = 1400;
+const BALANCED_GEMINI_BOOT_MS = 1650;
+const BALANCED_MINIMAL_BOOT_MS = 950;
 const EXIT_DURATION_MS = 540;
+const BALANCED_EXIT_MS = 320;
 const REDUCED_BOOT_MS = 100;
 const REDUCED_EXIT_MS = 60;
 const SKIP_ARM_DELAY_MS = 160;
@@ -20,16 +25,28 @@ function prefersReducedMotion(): boolean {
 }
 
 export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
-  ({ styleVariant = "gemini_tvos", onBeginExit, onComplete }) => {
+  ({
+    styleVariant = "gemini_tvos",
+    reducedEffects = false,
+    animationIntensity = "full",
+    onBeginExit,
+    onComplete,
+  }) => {
     const [exiting, setExiting] = useState(false);
     const exitedRef = useRef(false);
     const armedRef = useRef(false);
     const exitTimerRef = useRef<number | null>(null);
     const completeTimerRef = useRef<number | null>(null);
 
-    const reduced = prefersReducedMotion();
+    const reducedMotion =
+      prefersReducedMotion() || animationIntensity === "minimal";
+    const isBalanced = !reducedMotion && animationIntensity === "balanced";
     const isGemini = styleVariant === "gemini_tvos";
-    const exitDuration = reduced ? REDUCED_EXIT_MS : EXIT_DURATION_MS;
+    const exitDuration = reducedMotion
+      ? REDUCED_EXIT_MS
+      : isBalanced
+        ? BALANCED_EXIT_MS
+        : EXIT_DURATION_MS;
 
     const triggerExit = useCallback(() => {
       if (exitedRef.current) return;
@@ -46,11 +63,15 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
     }, [exitDuration, onBeginExit, onComplete]);
 
     useEffect(() => {
-      const bootMs = reduced
+      const bootMs = reducedMotion
         ? REDUCED_BOOT_MS
-        : isGemini
-          ? GEMINI_BOOT_MS
-          : MINIMAL_BOOT_MS;
+        : isBalanced
+          ? isGemini
+            ? BALANCED_GEMINI_BOOT_MS
+            : BALANCED_MINIMAL_BOOT_MS
+          : isGemini
+            ? GEMINI_BOOT_MS
+            : MINIMAL_BOOT_MS;
 
       const armTimer = window.setTimeout(() => {
         armedRef.current = true;
@@ -67,7 +88,7 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
           window.clearTimeout(completeTimerRef.current);
         }
       };
-    }, [isGemini, reduced, triggerExit]);
+    }, [isGemini, isBalanced, reducedMotion, triggerExit]);
 
     // Immediate non-blocking skip on user keyboard/pointer/gamepad input
     useEffect(() => {
@@ -129,8 +150,8 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
             : "pointer-events-auto"
         }`}
       >
-        {/* Pixel / Gemini Intelligence luminous perimeter edge halo */}
-        {isGemini && (
+        {/* Pixel / Gemini Intelligence luminous perimeter edge halo (suppressed in reducedEffects) */}
+        {isGemini && !reducedEffects && (
           <div
             className="pointer-events-none absolute inset-0 animate-gemini-edge"
             style={{
@@ -141,32 +162,33 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
           />
         )}
 
-        {/* Iridescent Gemini Intelligence orbiting prism aurora */}
-        <div
-          className="pointer-events-none absolute w-[44rem] h-[44rem] rounded-full animate-gemini-orbit"
-          style={{
-            background: isGemini
-              ? "conic-gradient(from 40deg, rgba(66,133,244,0.34), rgba(36,193,224,0.32), rgba(155,114,203,0.34), rgba(217,101,112,0.28), rgba(66,133,244,0.34))"
-              : "radial-gradient(circle, rgba(56,189,248,0.22) 0%, rgba(37,99,235,0.08) 45%, transparent 72%)",
-            maskImage:
-              "radial-gradient(circle, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.5) 42%, transparent 72%)",
-            WebkitMaskImage:
-              "radial-gradient(circle, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.5) 42%, transparent 72%)",
-          }}
-          aria-hidden="true"
-        />
+        {/* Iridescent Gemini Intelligence orbiting prism aurora (suppressed in reducedEffects) */}
+        {!reducedEffects && (
+          <div
+            className="tv-ambient-bloom pointer-events-none absolute w-[44rem] h-[44rem] rounded-full animate-gemini-orbit"
+            style={{
+              background: isGemini
+                ? "conic-gradient(from 40deg, rgba(66,133,244,0.34), rgba(36,193,224,0.32), rgba(155,114,203,0.34), rgba(217,101,112,0.28), rgba(66,133,244,0.34))"
+                : "radial-gradient(circle, rgba(56,189,248,0.22) 0%, rgba(37,99,235,0.08) 45%, transparent 72%)",
+              maskImage:
+                "radial-gradient(circle, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.5) 42%, transparent 72%)",
+              WebkitMaskImage:
+                "radial-gradient(circle, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.5) 42%, transparent 72%)",
+            }}
+            aria-hidden="true"
+          />
+        )}
 
         {/* Center tvOS Liquid Glass emblem + Gemini spark */}
         <div className="relative z-10 flex flex-col items-center text-center px-6">
           <div className="animate-splash-ring relative mb-7">
-            {/* Soft iridescent halo directly behind the glass tile */}
-            {isGemini && (
+            {/* Soft iridescent halo directly behind the glass tile (suppressed via .splash-halo + prop in reducedEffects) */}
+            {isGemini && !reducedEffects && (
               <div
-                className="pointer-events-none absolute -inset-4 rounded-[38px] opacity-70"
+                className="splash-halo pointer-events-none absolute -inset-4 rounded-[38px] opacity-70"
                 style={{
                   background:
                     "linear-gradient(135deg, rgba(66,133,244,0.55), rgba(36,193,224,0.42), rgba(155,114,203,0.52), rgba(217,101,112,0.42))",
-                  filter: "blur(22px)",
                 }}
                 aria-hidden="true"
               />
@@ -174,15 +196,21 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
 
             <div className="relative w-28 h-28 rounded-[32px] liquid-glass-pill flex items-center justify-center overflow-hidden">
               {/* Specular diagonal refraction sweep */}
-              <div
-                className="pointer-events-none absolute -inset-y-10 -left-14 w-20 bg-gradient-to-r from-transparent via-white/55 to-transparent animate-splash-sweep"
-                aria-hidden="true"
-              />
+              {!reducedEffects && !reducedMotion && (
+                <div
+                  className="pointer-events-none absolute -inset-y-10 -left-14 w-20 bg-gradient-to-r from-transparent via-white/55 to-transparent animate-splash-sweep"
+                  aria-hidden="true"
+                />
+              )}
 
               <svg
                 viewBox="0 0 64 64"
                 fill="none"
-                className="relative z-10 w-14 h-14 text-white drop-shadow-[0_6px_18px_rgba(0,0,0,0.4)]"
+                className={`relative z-10 w-14 h-14 text-white ${
+                  reducedEffects
+                    ? ""
+                    : "drop-shadow-[0_6px_18px_rgba(0,0,0,0.4)]"
+                }`}
                 aria-hidden="true"
               >
                 <rect
@@ -212,7 +240,11 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
               <svg
                 viewBox="0 0 32 32"
                 fill="none"
-                className="animate-gemini-spark absolute -top-3 -right-3 w-9 h-9 drop-shadow-[0_0_16px_rgba(125,211,252,0.95)]"
+                className={`animate-gemini-spark absolute -top-3 -right-3 w-9 h-9 ${
+                  reducedEffects
+                    ? ""
+                    : "drop-shadow-[0_0_16px_rgba(125,211,252,0.95)]"
+                }`}
                 aria-hidden="true"
               >
                 <defs>
@@ -238,7 +270,13 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
           </div>
 
           <div className="animate-splash-word flex flex-col items-center">
-            <h1 className="font-display text-5xl sm:text-6xl font-semibold tracking-[-0.035em] text-white drop-shadow-[0_6px_28px_rgba(0,0,0,0.55)]">
+            <h1
+              className={`font-display text-5xl sm:text-6xl font-semibold tracking-[-0.035em] text-white ${
+                reducedEffects
+                  ? ""
+                  : "drop-shadow-[0_6px_28px_rgba(0,0,0,0.55)]"
+              }`}
+            >
               HomeTV
             </h1>
           </div>
@@ -259,7 +297,7 @@ export const StartupSplash: React.FC<StartupSplashProps> = React.memo(
             />
           </div>
 
-          <span className="animate-splash-sub mt-5 text-[11px] text-white/35 tracking-wide">
+          <span className="animate-splash-sub mt-5 text-[11px] text-white/40 tracking-wide">
             Premi qualsiasi tasto per saltare
           </span>
         </div>

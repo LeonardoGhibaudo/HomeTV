@@ -23,6 +23,29 @@
     --glass-sat: 185%;
     --tv-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
+    /* Motion tokens (GPU-composited transform + opacity only) */
+    --tv-dur-pill: 180ms;
+    --tv-dur-card: 240ms;
+    --tv-dur-ring: 220ms;
+    --tv-dur-shelf: 260ms;
+    --tv-dur-modal: 240ms;
+    --tv-dur-drawer: 280ms;
+    --tv-dur-tab: 200ms;
+    --tv-card-focus-scale: 1.065;
+    --tv-card-focus-y: -5px;
+    --tv-pill-focus-scale: 1.06;
+    --tv-pill-focus-y: -1px;
+
+    /* Density tokens (default: comfortable) */
+    --tv-grid-gap: 1.5rem;
+    --tv-grid-gap-lg: 1.75rem;
+    --tv-card-radius: 20px;
+    --tv-card-ring-radius: 21px;
+    --tv-card-pad: 1.25rem;
+    --tv-card-icon-size: 3.75rem;
+    --tv-card-label-mt: 0.625rem;
+    --tv-card-label-size: 0.9375rem;
+
     font-family: var(--font-sans);
   }
 
@@ -77,148 +100,465 @@
   --glass-blur-card: 0px;
   --glass-blur-modal: 0px;
   --glass-sat: 100%;
-  --glass-bg-top: rgba(24, 30, 46, 0.88);
-  --glass-bg-mid: rgba(16, 20, 32, 0.86);
-  --glass-bg-bot: rgba(18, 22, 36, 0.9);
+  --glass-bg-top: rgba(24, 30, 46, 0.9);
+  --glass-bg-mid: rgba(16, 20, 32, 0.88);
+  --glass-bg-bot: rgba(18, 22, 36, 0.92);
 }
 
-/* Performance containment helpers */
-.contain-card {
-  contain: layout style;
+/* Reduced-effects mode for older Linux hardware */
+[data-effects="reduced"] {
+  --glass-blur-pill: 0px;
+  --glass-blur-card: 0px;
+  --glass-blur-modal: 0px;
+  --glass-sat: 100%;
+  --glass-bg-top: rgba(22, 28, 44, 0.94);
+  --glass-bg-mid: rgba(14, 18, 30, 0.92);
+  --glass-bg-bot: rgba(16, 20, 34, 0.95);
 }
 
-/* True Apple Liquid Glass — capsules, buttons, pills */
-.liquid-glass-pill {
-  background: linear-gradient(
-    135deg,
-    var(--glass-bg-top) 0%,
-    var(--glass-bg-mid) 52%,
-    var(--glass-bg-bot) 100%
-  );
-  backdrop-filter: blur(var(--glass-blur-pill)) saturate(var(--glass-sat));
-  -webkit-backdrop-filter: blur(var(--glass-blur-pill)) saturate(var(--glass-sat));
-  border: 1px solid var(--glass-border);
-  box-shadow:
-    inset 0 1px 1.5px var(--glass-specular),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.1),
-    0 12px 30px -8px rgba(0, 0, 0, 0.48);
+/* Motion intensity modes */
+[data-motion="balanced"] {
+  --tv-ease: cubic-bezier(0.25, 0.8, 0.35, 1);
+  --tv-dur-pill: 125ms;
+  --tv-dur-card: 160ms;
+  --tv-dur-ring: 150ms;
+  --tv-dur-shelf: 170ms;
+  --tv-dur-modal: 165ms;
+  --tv-dur-drawer: 190ms;
+  --tv-dur-tab: 135ms;
+  --tv-card-focus-scale: 1.04;
+  --tv-card-focus-y: -3px;
+  --tv-pill-focus-scale: 1.04;
+  --tv-pill-focus-y: -1px;
 }
 
-.liquid-glass-modal {
-  background: linear-gradient(
-    145deg,
-    rgba(20, 25, 40, 0.86) 0%,
-    rgba(10, 13, 22, 0.94) 100%
-  );
-  backdrop-filter: blur(var(--glass-blur-modal)) saturate(var(--glass-sat));
-  -webkit-backdrop-filter: blur(var(--glass-blur-modal)) saturate(var(--glass-sat));
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow:
-    inset 0 1px 2px rgba(255, 255, 255, 0.4),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.08),
-    0 32px 80px -12px rgba(0, 0, 0, 0.85);
+[data-motion="minimal"] {
+  --tv-ease: ease-out;
+  --tv-dur-pill: 90ms;
+  --tv-dur-card: 95ms;
+  --tv-dur-ring: 90ms;
+  --tv-dur-shelf: 100ms;
+  --tv-dur-modal: 100ms;
+  --tv-dur-drawer: 110ms;
+  --tv-dur-tab: 80ms;
+  --tv-card-focus-scale: 1;
+  --tv-card-focus-y: 0px;
+  --tv-pill-focus-scale: 1;
+  --tv-pill-focus-y: 0px;
 }
 
-/* tvOS 16:9 Liquid Glass App Card — wrapper lifts, outer glow never clipped */
-.tv-card-shell {
-  position: relative;
-  border-radius: 20px;
-  transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
-  transition:
-    transform 240ms var(--tv-ease),
-    opacity 220ms ease;
-  will-change: transform, opacity;
+/* Grid Density modes */
+[data-density="compact"] {
+  --tv-grid-gap: 1.125rem;
+  --tv-grid-gap-lg: 1.25rem;
+  --tv-card-radius: 16px;
+  --tv-card-ring-radius: 17px;
+  --tv-card-pad: 0.95rem;
+  --tv-card-icon-size: 3rem;
+  --tv-card-label-mt: 0.5rem;
+  --tv-card-label-size: 0.8125rem;
 }
 
-.tv-card-shell-focused {
-  transform: scale3d(1.065, 1.065, 1) translate3d(0, -5px, 0);
+[data-density="comfortable"] {
+  --tv-grid-gap: 1.5rem;
+  --tv-grid-gap-lg: 1.75rem;
+  --tv-card-radius: 20px;
+  --tv-card-ring-radius: 21px;
+  --tv-card-pad: 1.25rem;
+  --tv-card-icon-size: 3.75rem;
+  --tv-card-label-mt: 0.625rem;
+  --tv-card-label-size: 0.9375rem;
 }
 
-.tv-card-surface {
-  backdrop-filter: blur(var(--glass-blur-card)) saturate(var(--glass-sat));
-  -webkit-backdrop-filter: blur(var(--glass-blur-card)) saturate(var(--glass-sat));
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  box-shadow:
-    inset 0 1px 1.5px rgba(255, 255, 255, 0.34),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.08),
-    0 12px 26px -10px rgba(0, 0, 0, 0.65);
+[data-density="large"] {
+  --tv-grid-gap: 2rem;
+  --tv-grid-gap-lg: 2.25rem;
+  --tv-card-radius: 24px;
+  --tv-card-ring-radius: 25px;
+  --tv-card-pad: 1.5rem;
+  --tv-card-icon-size: 4.35rem;
+  --tv-card-label-mt: 0.75rem;
+  --tv-card-label-size: 1rem;
 }
 
-/* Unclipped outer focus ring + ambient bloom — strictly animated via opacity */
-.tv-card-focus-ring {
-  pointer-events: none;
-  position: absolute;
-  inset: -1px;
-  border-radius: 21px;
-  border: 1.5px solid rgba(255, 255, 255, 0.92);
-  box-shadow:
-    inset 0 1.5px 2px rgba(255, 255, 255, 0.65),
-    0 22px 46px -10px rgba(0, 0, 0, 0.78),
-    0 0 34px -4px var(--card-glow, rgba(255, 255, 255, 0.42));
-  opacity: 0;
-  transition: opacity 220ms var(--tv-ease);
-  will-change: opacity;
-  z-index: 20;
+/* Performance containment & Liquid Glass components inside @layer components so Tailwind @layer utilities (.absolute, etc.) always take precedence */
+@layer components {
+  .contain-card {
+    contain: layout style;
+  }
+
+  /* Scrollport & Grid layout helpers (keeps >= 24px edge clearance so focus glows never clip) */
+  .tv-grid-scrollport {
+    padding-left: max(1.5rem, 24px);
+    padding-right: max(1.5rem, 24px);
+    padding-top: max(1.5rem, 24px);
+    padding-bottom: 3rem;
+  }
+
+  @media (min-width: 640px) {
+    .tv-grid-scrollport {
+      padding-left: 2rem;
+      padding-right: 2rem;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .tv-grid-scrollport {
+      padding-left: 3.5rem;
+      padding-right: 3.5rem;
+    }
+  }
+
+  .tv-grid {
+    gap: var(--tv-grid-gap);
+  }
+
+  @media (min-width: 1024px) {
+    .tv-grid {
+      gap: var(--tv-grid-gap-lg);
+    }
+  }
+
+  .tv-scrollport-pad {
+    padding: 0.5rem 0.75rem;
+    margin: -0.5rem -0.75rem;
+  }
+
+  /* True Apple Liquid Glass — capsules, buttons, pills */
+  .liquid-glass-pill {
+    background: linear-gradient(
+      135deg,
+      var(--glass-bg-top) 0%,
+      var(--glass-bg-mid) 52%,
+      var(--glass-bg-bot) 100%
+    );
+    backdrop-filter: blur(var(--glass-blur-pill)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur-pill)) saturate(var(--glass-sat));
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 1.5px var(--glass-specular),
+      inset 0 -1px 1px rgba(255, 255, 255, 0.1),
+      0 12px 30px -8px rgba(0, 0, 0, 0.48);
+  }
+
+  .liquid-glass-modal {
+    background: linear-gradient(
+      145deg,
+      rgba(20, 25, 40, 0.88) 0%,
+      rgba(10, 13, 22, 0.95) 100%
+    );
+    backdrop-filter: blur(var(--glass-blur-modal)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur-modal)) saturate(var(--glass-sat));
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow:
+      inset 0 1px 2px rgba(255, 255, 255, 0.4),
+      inset 0 -1px 1px rgba(255, 255, 255, 0.08),
+      0 32px 80px -12px rgba(0, 0, 0, 0.85);
+  }
+
+  /* tvOS 16:9 Liquid Glass App Card — wrapper lifts, outer glow never clipped */
+  .tv-card-shell {
+    position: relative;
+    border-radius: var(--tv-card-radius);
+    --tilt-x: 0deg;
+    --tilt-y: 0deg;
+    --icon-tx: 0px;
+    --icon-ty: 0px;
+    --sheen-tx: 0%;
+    --sheen-ty: 0%;
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+    transition:
+      transform var(--tv-dur-card) var(--tv-ease),
+      opacity var(--tv-dur-card) ease;
+    will-change: transform, opacity;
+  }
+
+  .tv-card-shell-focused {
+    transform: scale3d(
+        var(--tv-card-focus-scale),
+        var(--tv-card-focus-scale),
+        1
+      )
+      translate3d(0, var(--tv-card-focus-y), 0);
+  }
+
+  .tv-card-tilt-layer {
+    width: 100%;
+    height: 100%;
+    transform: perspective(900px) rotateX(var(--tilt-x, 0deg))
+      rotateY(var(--tilt-y, 0deg));
+    transition: transform var(--tv-dur-card) var(--tv-ease);
+    will-change: transform;
+  }
+
+  .tv-card-icon-layer {
+    transform: translate3d(var(--icon-tx, 0px), var(--icon-ty, 0px), 0)
+      scale3d(1, 1, 1);
+    transition: transform var(--tv-dur-card) var(--tv-ease);
+    will-change: transform;
+  }
+
+  .tv-card-shell-focused .tv-card-icon-layer {
+    transform: translate3d(var(--icon-tx, 0px), var(--icon-ty, 0px), 0)
+      scale3d(1.08, 1.08, 1);
+  }
+
+  .tv-card-icon-svg {
+    width: var(--tv-card-icon-size);
+    height: var(--tv-card-icon-size);
+  }
+
+  .tv-card-sheen-layer {
+    transform: translate3d(var(--sheen-tx, 0%), var(--sheen-ty, 0%), 0);
+    transition:
+      transform var(--tv-dur-card) var(--tv-ease),
+      opacity var(--tv-dur-card) var(--tv-ease);
+    will-change: transform, opacity;
+  }
+
+  .tv-card-surface {
+    border-radius: var(--tv-card-radius);
+    padding: var(--tv-card-pad);
+    backdrop-filter: blur(var(--glass-blur-card)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur-card)) saturate(var(--glass-sat));
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow:
+      inset 0 1px 1.5px rgba(255, 255, 255, 0.34),
+      inset 0 -1px 1px rgba(255, 255, 255, 0.08),
+      0 12px 26px -10px rgba(0, 0, 0, 0.65);
+  }
+
+  .tv-card-label {
+    margin-top: var(--tv-card-label-mt);
+    font-size: var(--tv-card-label-size);
+    transition:
+      transform var(--tv-dur-ring) var(--tv-ease),
+      opacity var(--tv-dur-ring) ease;
+    will-change: transform, opacity;
+  }
+
+  /* Unclipped outer focus ring + ambient bloom — strictly animated via opacity */
+  .tv-card-focus-ring {
+    pointer-events: none;
+    position: absolute;
+    inset: -1px;
+    border-radius: var(--tv-card-ring-radius);
+    border: 2px solid rgba(255, 255, 255, 0.94);
+    box-shadow:
+      inset 0 1.5px 2px rgba(255, 255, 255, 0.65),
+      0 22px 46px -10px rgba(0, 0, 0, 0.78),
+      0 0 34px -4px var(--card-glow, rgba(255, 255, 255, 0.42));
+    opacity: 0;
+    transition: opacity var(--tv-dur-ring) var(--tv-ease);
+    will-change: opacity;
+    z-index: 20;
+  }
+
+  .tv-card-shell-focused .tv-card-focus-ring {
+    opacity: 1;
+  }
+
+  /* Specular diagonal glass sheen on focused tvOS card */
+  .liquid-sheen {
+    background: linear-gradient(
+      125deg,
+      rgba(255, 255, 255, 0.28) 0%,
+      rgba(255, 255, 255, 0.08) 28%,
+      transparent 54%,
+      rgba(255, 255, 255, 0.06) 100%
+    );
+  }
+
+  /* Interactive pill button micro-motion — strictly transform + opacity */
+  .tv-pill-btn {
+    position: relative;
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+    transition:
+      transform var(--tv-dur-pill) var(--tv-ease),
+      opacity var(--tv-dur-pill) ease;
+    will-change: transform, opacity;
+  }
+
+  .tv-pill-btn:hover {
+    transform: scale3d(1.03, 1.03, 1) translate3d(0, -1px, 0);
+  }
+
+  .tv-pill-btn:active {
+    transform: scale3d(0.97, 0.97, 1) translate3d(0, 0, 0);
+  }
+
+  .tv-pill-btn::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    inset: -3px;
+    border-radius: inherit;
+    border: 2px solid rgba(255, 255, 255, 0.95);
+    box-shadow: 0 0 22px -2px rgba(255, 255, 255, 0.55);
+    opacity: 0;
+    transition: opacity var(--tv-dur-pill) var(--tv-ease);
+    will-change: opacity;
+  }
+
+  .tv-pill-focused {
+    transform: scale3d(
+        var(--tv-pill-focus-scale),
+        var(--tv-pill-focus-scale),
+        1
+      )
+      translate3d(0, var(--tv-pill-focus-y), 0);
+  }
+
+  .tv-pill-focused::after,
+  .tv-pill-btn:focus-visible::after {
+    opacity: 1;
+  }
+
+  .tv-pill-btn:focus-visible {
+    outline: none;
+    transform: scale3d(
+        var(--tv-pill-focus-scale),
+        var(--tv-pill-focus-scale),
+        1
+      )
+      translate3d(0, var(--tv-pill-focus-y), 0);
+  }
+
+  [data-nav-item]:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.94);
+    outline-offset: 2px;
+  }
+
+  /* Explicit high-contrast active text states */
+  .tv-active-light {
+    background-color: #ffffff;
+    color: #000000 !important;
+  }
+
+  /* Depth Effect Clock styling */
+  .depth-clock-digits {
+    font-family: var(--font-display);
+    font-variant-numeric: tabular-nums;
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.98) 0%,
+      rgba(235, 244, 255, 0.85) 58%,
+      rgba(210, 226, 255, 0.48) 100%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 8px 28px rgba(4, 9, 24, 0.45));
+  }
+
+  /* StartupSplash blurred halo (suppressed in reduced-effects mode) */
+  .splash-halo {
+    filter: blur(22px);
+  }
+
+  /* Ambient bloom helpers */
+  .tv-ambient-bloom {
+    pointer-events: none;
+  }
+
+  /* Hide scrollbars cleanly */
+  .tv-scroll::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
 }
 
-.tv-card-shell-focused .tv-card-focus-ring {
-  opacity: 1;
+/* Disable GPU backdrop-filter readback completely in performance mode */
+[data-glass="performance"] .liquid-glass-pill,
+[data-glass="performance"] .liquid-glass-modal,
+[data-glass="performance"] .tv-card-surface {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
-/* Specular diagonal glass sheen on focused tvOS card */
-.liquid-sheen {
-  background: linear-gradient(
-    125deg,
-    rgba(255, 255, 255, 0.28) 0%,
-    rgba(255, 255, 255, 0.08) 28%,
-    transparent 54%,
-    rgba(255, 255, 255, 0.06) 100%
-  );
+/* Reduced-effects overrides: strip heavy blurs, blooms, drop-shadows, and multi-layer shadows while preserving crisp high-contrast focus borders */
+[data-effects="reduced"] .liquid-glass-pill,
+[data-effects="reduced"] .liquid-glass-modal,
+[data-effects="reduced"] .tv-card-surface {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
-/* Interactive pill button micro-motion — strictly transform + opacity */
-.tv-pill-btn {
-  transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
-  transition:
-    transform 180ms var(--tv-ease),
-    opacity 180ms ease;
-  will-change: transform, opacity;
+[data-effects="reduced"] .liquid-glass-pill {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
 }
 
-.tv-pill-btn:hover {
-  transform: scale3d(1.03, 1.03, 1) translate3d(0, -1px, 0);
+[data-effects="reduced"] .liquid-glass-modal {
+  background: rgba(14, 18, 30, 0.96) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65) !important;
 }
 
-.tv-pill-btn:active {
-  transform: scale3d(0.97, 0.97, 1) translate3d(0, 0, 0);
+[data-effects="reduced"] .tv-card-surface {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
 }
 
-/* Explicit high-contrast active text states */
-.tv-active-light {
-  background-color: #ffffff;
+[data-effects="reduced"] .tv-card-focus-ring {
+  border: 2px solid #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72) !important;
+}
+
+[data-effects="reduced"] .tv-pill-btn::after {
+  border: 2px solid #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65) !important;
+}
+
+[data-effects="reduced"] .tv-active-light {
+  background-color: #ffffff !important;
   color: #000000 !important;
+  border: 2px solid #ffffff !important;
 }
 
-/* Depth Effect Clock styling */
-.depth-clock-digits {
-  font-family: var(--font-display);
-  font-variant-numeric: tabular-nums;
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.98) 0%,
-    rgba(235, 244, 255, 0.85) 58%,
-    rgba(210, 226, 255, 0.48) 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 8px 28px rgba(4, 9, 24, 0.45));
+[data-effects="reduced"] .depth-clock-digits {
+  filter: none !important;
 }
 
-/* Hide scrollbars cleanly */
-.tv-scroll::-webkit-scrollbar {
-  width: 0;
-  height: 0;
+[data-effects="reduced"] .splash-halo,
+[data-effects="reduced"] .tv-ambient-bloom {
+  filter: none !important;
+  opacity: 0 !important;
+}
+
+[data-effects="reduced"] .animate-gemini-edge,
+[data-effects="reduced"] .animate-gemini-orbit {
+  box-shadow: none !important;
+}
+
+[data-effects="reduced"] .liquid-sheen {
+  opacity: 0.2 !important;
+}
+
+/* Minimal motion overrides: near-instant opacity fades without scale/drift */
+[data-motion="minimal"] .tv-card-shell-focused .tv-card-icon-layer {
+  transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+}
+
+[data-motion="minimal"] .tv-pill-btn:hover,
+[data-motion="minimal"] .tv-pill-btn:active {
+  transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+}
+
+[data-motion="minimal"] .animate-screensaver-kenburns,
+[data-motion="minimal"] .animate-dynamic-aurora-a,
+[data-motion="minimal"] .animate-dynamic-aurora-b,
+[data-motion="minimal"] .animate-dynamic-mote,
+[data-motion="minimal"] .animate-dynamic-colon {
+  animation: none !important;
+  transform: none !important;
+}
+
+[data-motion="minimal"] .animate-modal-panel,
+[data-motion="minimal"] .animate-modal-in,
+[data-motion="minimal"] .animate-topshelf-in,
+[data-motion="minimal"] .animate-shelf-in,
+[data-motion="minimal"] .animate-tab-in {
+  animation-name: modalBackdropIn;
+  animation-duration: var(--tv-dur-modal);
 }
 
 /* GPU-composited entrance keyframes */
@@ -234,7 +574,39 @@
 }
 
 .animate-shelf-in {
-  animation: shelfFadeIn 240ms var(--tv-ease) both;
+  animation: shelfFadeIn var(--tv-dur-card) var(--tv-ease) both;
+}
+
+@keyframes topshelfSpringIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale3d(0.985, 0.985, 1);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+.animate-topshelf-in {
+  animation: topshelfSpringIn var(--tv-dur-shelf) var(--tv-ease) both;
+  will-change: transform, opacity;
+}
+
+@keyframes tabContentIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-tab-in {
+  animation: tabContentIn var(--tv-dur-tab) var(--tv-ease) both;
+  will-change: transform, opacity;
 }
 
 @keyframes modalBackdropIn {
@@ -258,11 +630,145 @@
 }
 
 .animate-modal-backdrop {
-  animation: modalBackdropIn 200ms ease-out both;
+  animation: modalBackdropIn var(--tv-dur-tab) ease-out both;
 }
 
-.animate-modal-panel {
-  animation: modalPanelIn 240ms var(--tv-ease) both;
+.animate-modal-panel,
+.animate-modal-in {
+  animation: modalPanelIn var(--tv-dur-modal) var(--tv-ease) both;
+  will-change: transform, opacity;
+}
+
+@keyframes drawerSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-drawer-in {
+  animation: drawerSlideIn var(--tv-dur-drawer) var(--tv-ease) both;
+  will-change: transform, opacity;
+}
+
+@keyframes screensaverKenBurns {
+  0% {
+    transform: scale3d(1, 1, 1) translate3d(0%, 0%, 0);
+  }
+  100% {
+    transform: scale3d(1.07, 1.07, 1) translate3d(-1.5%, -1%, 0);
+  }
+}
+
+.animate-screensaver-kenburns {
+  animation: screensaverKenBurns 36s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+/* =====================================================================
+   Dynamic Animated Screensaver (GPU-composited transform + opacity only)
+   ===================================================================== */
+@keyframes dynamicAuroraA {
+  0% {
+    opacity: 0.42;
+    transform: translate3d(-8%, -6%, 0) scale3d(1, 1, 1) rotate(0deg);
+  }
+  50% {
+    opacity: 0.72;
+    transform: translate3d(10%, 8%, 0) scale3d(1.16, 1.08, 1) rotate(48deg);
+  }
+  100% {
+    opacity: 0.46;
+    transform: translate3d(-4%, 12%, 0) scale3d(1.04, 1.14, 1) rotate(96deg);
+  }
+}
+
+@keyframes dynamicAuroraB {
+  0% {
+    opacity: 0.36;
+    transform: translate3d(10%, 8%, 0) scale3d(1.08, 1, 1) rotate(180deg);
+  }
+  50% {
+    opacity: 0.66;
+    transform: translate3d(-10%, -6%, 0) scale3d(0.96, 1.12, 1) rotate(118deg);
+  }
+  100% {
+    opacity: 0.4;
+    transform: translate3d(6%, -10%, 0) scale3d(1.12, 1.04, 1) rotate(60deg);
+  }
+}
+
+@keyframes dynamicMoteFloat {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale3d(0.75, 0.75, 1);
+  }
+  20% {
+    opacity: 0.65;
+  }
+  80% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(28px, -110px, 0) scale3d(1.15, 1.15, 1);
+  }
+}
+
+@keyframes dynamicColonPulse {
+  0%,
+  100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.32;
+  }
+}
+
+@keyframes dynamicRibbonShimmer {
+  0% {
+    opacity: 0.75;
+    transform: translate3d(-30%, 0, 0);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(30%, 0, 0);
+  }
+  100% {
+    opacity: 0.75;
+    transform: translate3d(-30%, 0, 0);
+  }
+}
+
+.animate-dynamic-aurora-a {
+  animation: dynamicAuroraA 26s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+.animate-dynamic-aurora-b {
+  animation: dynamicAuroraB 32s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+.animate-dynamic-mote {
+  animation-name: dynamicMoteFloat;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+.animate-dynamic-colon {
+  animation: dynamicColonPulse 2s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.animate-dynamic-ribbon {
+  animation: dynamicRibbonShimmer 9s ease-in-out infinite;
+  will-change: transform, opacity;
 }
 
 /* =====================================================================
@@ -445,17 +951,53 @@
   transform: scale3d(1.045, 1.045, 1);
 }
 
+[data-motion="reduced"] *,
+[data-motion="reduced"] *::before,
+[data-motion="reduced"] *::after {
+  transition-duration: 1ms !important;
+  transition-delay: 0ms !important;
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+}
+
+[data-motion="reduced"] .animate-screensaver-kenburns,
+[data-motion="reduced"] .animate-dynamic-aurora-a,
+[data-motion="reduced"] .animate-dynamic-aurora-b,
+[data-motion="reduced"] .animate-dynamic-mote,
+[data-motion="reduced"] .animate-dynamic-colon,
+[data-motion="reduced"] .animate-dynamic-ribbon {
+  animation: none !important;
+  transform: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tv-card-shell,
+  .tv-card-tilt-layer,
+  .tv-card-icon-layer,
+  .tv-card-sheen-layer,
   .tv-card-focus-ring,
+  .tv-card-label,
   .tv-pill-btn,
+  .tv-pill-btn::after,
   .splash-overlay {
     transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
   }
 
   .animate-shelf-in,
+  .animate-topshelf-in,
+  .animate-tab-in,
   .animate-modal-backdrop,
   .animate-modal-panel,
+  .animate-modal-in,
+  .animate-drawer-in,
+  .animate-screensaver-kenburns,
+  .animate-dynamic-aurora-a,
+  .animate-dynamic-aurora-b,
+  .animate-dynamic-mote,
+  .animate-dynamic-colon,
+  .animate-dynamic-ribbon,
   .animate-gemini-orbit,
   .animate-gemini-edge,
   .animate-splash-ring,
@@ -466,5 +1008,6 @@
   .animate-splash-bar {
     animation-duration: 1ms !important;
     animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

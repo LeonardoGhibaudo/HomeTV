@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 
 export const BUILTIN_ICONS = [
   { key: "jellyfin", label: "Jellyfin" },
@@ -20,6 +20,9 @@ interface AppIconProps {
 
 export const AppIcon: React.FC<AppIconProps> = React.memo(
   ({ icon, className = "w-14 h-14" }) => {
+    const uid = useId();
+    const jfGradId = `${uid}-jf`;
+    const casaGradId = `${uid}-casa`;
     const key = icon.trim().toLowerCase();
 
     if (
@@ -48,7 +51,7 @@ export const AppIcon: React.FC<AppIconProps> = React.memo(
           >
             <defs>
               <linearGradient
-                id="jfGrad"
+                id={jfGradId}
                 x1="10"
                 y1="8"
                 x2="54"
@@ -61,7 +64,7 @@ export const AppIcon: React.FC<AppIconProps> = React.memo(
             </defs>
             <path
               d="M32 6C21.5 6 7 34.5 11.5 44.5C15.5 53.5 48.5 53.5 52.5 44.5C57 34.5 42.5 6 32 6ZM32 42.5C25.5 42.5 21 41.2 19.6 38.2C18 34.7 25.7 19.5 32 19.5C38.3 19.5 46 34.7 44.4 38.2C43 41.2 38.5 42.5 32 42.5Z"
-              fill="url(#jfGrad)"
+              fill={`url(#${jfGradId})`}
             />
             <path
               d="M32 25.5C28.8 25.5 24.5 33.8 25.5 36.2C26.4 38.2 37.6 38.2 38.5 36.2C39.5 33.8 35.2 25.5 32 25.5Z"
@@ -94,7 +97,7 @@ export const AppIcon: React.FC<AppIconProps> = React.memo(
           >
             <defs>
               <linearGradient
-                id="casaGrad"
+                id={casaGradId}
                 x1="8"
                 y1="12"
                 x2="56"
@@ -107,7 +110,7 @@ export const AppIcon: React.FC<AppIconProps> = React.memo(
             </defs>
             <path
               d="M12 31L32 14L52 31V50C52 52.2 50.2 54 48 54H16C13.8 54 12 52.2 12 50V31Z"
-              fill="url(#casaGrad)"
+              fill={`url(#${casaGradId})`}
             />
             <rect
               x="24"

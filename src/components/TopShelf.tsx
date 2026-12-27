@@ -4,9 +4,15 @@ import { AppEntry } from "../types";
 interface TopShelfProps {
   selectedApp: AppEntry | null;
   isAddTileFocused: boolean;
+  isZoneFocused: boolean;
   accentOverride?: string;
+  animationsEnabled?: boolean;
+  reducedEffects?: boolean;
+  casaosOnline?: boolean;
+  onFocusZone?: () => void;
   onLaunchSelected: () => void;
   onOpenAddModal: () => void;
+  onOpenCasaos?: () => void;
 }
 
 function getFallbackDescription(app: AppEntry): string {
@@ -22,24 +28,43 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
   ({
     selectedApp,
     isAddTileFocused,
+    isZoneFocused,
     accentOverride,
+    animationsEnabled = true,
+    reducedEffects = false,
+    casaosOnline,
+    onFocusZone,
     onLaunchSelected,
     onOpenAddModal,
+    onOpenCasaos,
   }) => {
+    const entranceClass = animationsEnabled ? "animate-topshelf-in" : "";
+    const titleShadowClass = reducedEffects
+      ? ""
+      : "drop-shadow-[0_6px_26px_rgba(0,0,0,0.58)]";
+    const descShadowClass = reducedEffects
+      ? ""
+      : "drop-shadow-[0_2px_12px_rgba(0,0,0,0.62)]";
+
     if (isAddTileFocused || !selectedApp) {
       return (
         <section
           aria-label="Top Shelf"
-          className="relative z-20 flex items-end px-10 lg:px-14 pt-6 pb-5 min-h-[205px] lg:min-h-[240px]"
+          className="relative z-20 flex items-end px-6 sm:px-8 lg:px-14 pt-3 pb-4 h-[164px] sm:h-[188px] lg:h-[222px] xl:h-[244px] shrink-0"
         >
-          <div key="add-tile-shelf" className="max-w-xl animate-shelf-in">
-            <div className="liquid-glass-pill inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-medium tracking-wider uppercase text-white/95 mb-3">
+          <div key="add-tile-shelf" className={`max-w-xl ${entranceClass}`}>
+            <div className="liquid-glass-pill inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-medium tracking-wider uppercase text-white/95 mb-2 lg:mb-3">
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-300" />
               <span>Catalogo &amp; Store</span>
             </div>
-            <h1 className="font-display text-4xl lg:text-[3.15rem] font-semibold tracking-[-0.03em] leading-[1.06] text-white drop-shadow-[0_6px_24px_rgba(0,0,0,0.55)]">
+            <h1
+              className={`font-display text-3xl sm:text-4xl lg:text-[3.1rem] font-semibold tracking-[-0.03em] leading-[1.06] text-white ${titleShadowClass}`}
+            >
               Aggiungi App
             </h1>
-            <p className="mt-2.5 text-sm lg:text-base text-white/80 leading-relaxed drop-shadow-[0_2px_12px_rgba(0,0,0,0.6)]">
+            <p
+              className={`mt-1.5 lg:mt-2 text-xs sm:text-sm lg:text-base text-white/80 leading-relaxed line-clamp-2 ${descShadowClass}`}
+            >
               Installa app Linux dallo Store, importa app{" "}
               <code className="text-white/95 bg-white/15 px-1.5 py-0.5 rounded-md text-xs">
                 .desktop
@@ -50,16 +75,19 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
               </code>
               .
             </p>
-            <div className="mt-4 flex items-center gap-3.5">
+            <div className="mt-3 lg:mt-4 flex flex-wrap items-center gap-3.5 py-1.5 -my-1.5 px-2 -mx-2">
               <button
                 type="button"
+                onFocus={() => onFocusZone?.()}
                 onClick={onOpenAddModal}
-                className="tv-pill-btn tv-active-light px-6 py-2.5 rounded-full font-semibold text-sm tracking-tight shadow-[0_10px_28px_rgba(0,0,0,0.45)] cursor-pointer"
+                className={`tv-pill-btn tv-active-light px-5 lg:px-6 py-2 lg:py-2.5 rounded-full font-semibold text-xs sm:text-sm tracking-tight cursor-pointer ${
+                  reducedEffects ? "" : "shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+                } ${isZoneFocused ? "tv-pill-focused" : ""}`}
               >
                 Apri Store &amp; Aggiungi
               </button>
-              <span className="text-xs text-white/65 drop-shadow">
-                Premi Invio o A
+              <span className="text-xs text-white/70">
+                Premi Invio / Gamepad A
               </span>
             </div>
           </div>
@@ -68,28 +96,46 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
     }
 
     const accent = accentOverride || selectedApp.accent || "#38BDF8";
+    const isCasaosApp =
+      selectedApp.id === "casaos" ||
+      selectedApp.name.toLowerCase().includes("casaos");
 
     return (
       <section
         aria-label="Top Shelf"
-        className="relative z-20 flex items-end px-10 lg:px-14 pt-6 pb-5 min-h-[205px] lg:min-h-[240px]"
+        className="relative z-20 flex items-end px-6 sm:px-8 lg:px-14 pt-3 pb-4 h-[164px] sm:h-[188px] lg:h-[222px] xl:h-[244px] shrink-0"
       >
-        <div key={selectedApp.id} className="max-w-xl animate-shelf-in">
-          <div className="flex flex-wrap items-center gap-2 mb-3">
+        <div key={selectedApp.id} className={`max-w-2xl ${entranceClass}`}>
+          <div className="flex flex-wrap items-center gap-2 mb-2 lg:mb-3">
             <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium tracking-wider uppercase text-white">
               <span
                 className="w-1.5 h-1.5 rounded-full"
                 style={{
                   backgroundColor: accent,
-                  boxShadow: `0 0 8px ${accent}`,
+                  boxShadow: reducedEffects ? undefined : `0 0 8px ${accent}`,
                 }}
               />
-              {selectedApp.type === "kiosk_url" ? "Kiosk Web" : "App Nativa"}
+              {isCasaosApp
+                ? "Home Server"
+                : selectedApp.type === "kiosk_url"
+                  ? "Kiosk Web"
+                  : "App Nativa"}
             </span>
 
             {selectedApp.category && (
               <span className="liquid-glass-pill inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium text-white/90">
                 {selectedApp.category}
+              </span>
+            )}
+
+            {isCasaosApp && casaosOnline !== undefined && (
+              <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium text-white/95">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    casaosOnline ? "bg-emerald-400" : "bg-amber-300"
+                  }`}
+                />
+                {casaosOnline ? "Online" : "Non raggiungibile"}
               </span>
             )}
 
@@ -99,24 +145,31 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
               </span>
             )}
 
-            <span className="text-xs text-white/60 truncate max-w-[260px] font-mono drop-shadow">
+            <span className="hidden sm:inline text-xs text-white/65 truncate max-w-[280px] font-mono">
               {selectedApp.target}
             </span>
           </div>
 
-          <h1 className="font-display text-4xl lg:text-[3.25rem] font-semibold tracking-[-0.03em] leading-[1.04] text-white drop-shadow-[0_6px_28px_rgba(0,0,0,0.6)]">
+          <h1
+            className={`font-display text-3xl sm:text-4xl lg:text-[3.2rem] font-semibold tracking-[-0.03em] leading-[1.04] text-white truncate ${titleShadowClass}`}
+          >
             {selectedApp.name}
           </h1>
 
-          <p className="mt-2.5 text-sm lg:text-base text-white/80 leading-relaxed drop-shadow-[0_2px_14px_rgba(0,0,0,0.65)]">
+          <p
+            className={`mt-1.5 lg:mt-2 text-xs sm:text-sm lg:text-base text-white/80 leading-relaxed line-clamp-2 max-w-xl ${descShadowClass}`}
+          >
             {getFallbackDescription(selectedApp)}
           </p>
 
-          <div className="mt-4 flex items-center gap-4">
+          <div className="mt-3 lg:mt-4 flex flex-wrap items-center gap-3.5 py-1.5 -my-1.5 px-2 -mx-2">
             <button
               type="button"
+              onFocus={() => onFocusZone?.()}
               onClick={onLaunchSelected}
-              className="tv-pill-btn tv-active-light inline-flex items-center gap-2 px-6 py-2.5 rounded-full font-semibold text-sm tracking-tight shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer"
+              className={`tv-pill-btn tv-active-light inline-flex items-center gap-2 px-5 lg:px-6 py-2 lg:py-2.5 rounded-full font-semibold text-xs sm:text-sm tracking-tight cursor-pointer ${
+                reducedEffects ? "" : "shadow-[0_12px_30px_rgba(0,0,0,0.45)]"
+              } ${isZoneFocused ? "tv-pill-focused" : ""}`}
             >
               <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
                 <path d="M6.3 3.7A1 1 0 0 0 5 4.6v10.8a1 1 0 0 0 1.5.86l9.2-5.4a1 1 0 0 0 0-1.72l-9.2-5.4a1 1 0 0 0-.2-.04Z" />
@@ -124,8 +177,42 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
               Avvia
             </button>
 
-            <span className="text-xs text-white/65 drop-shadow">
-              Invio / A per aprire · Canc per rimuovere
+            {isCasaosApp && onOpenCasaos && (
+              <button
+                type="button"
+                onClick={onOpenCasaos}
+                className="tv-pill-btn liquid-glass-pill inline-flex items-center gap-2 px-4 lg:px-5 py-2 lg:py-2.5 rounded-full font-medium text-xs sm:text-sm text-white/95 hover:text-white cursor-pointer"
+              >
+                <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5">
+                  <rect
+                    x="2.25"
+                    y="2.75"
+                    width="11.5"
+                    height="4.25"
+                    rx="1.25"
+                    stroke="currentColor"
+                    strokeWidth="1.45"
+                  />
+                  <rect
+                    x="2.25"
+                    y="9"
+                    width="11.5"
+                    height="4.25"
+                    rx="1.25"
+                    stroke="currentColor"
+                    strokeWidth="1.45"
+                  />
+                  <circle cx="4.75" cy="4.85" r="0.75" fill="currentColor" />
+                  <circle cx="4.75" cy="11.15" r="0.75" fill="currentColor" />
+                </svg>
+                Gestisci Server
+              </button>
+            )}
+
+            <span className="text-xs text-white/70">
+              {isCasaosApp && onOpenCasaos
+                ? "Invio: Apri Web UI · H: Gestisci Server · Canc: Rimuovi"
+                : "Invio / Gamepad A: Avvia · Canc: Rimuovi"}
             </span>
           </div>
         </div>

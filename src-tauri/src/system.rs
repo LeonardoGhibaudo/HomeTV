@@ -1,14 +1,44 @@
 use crate::launcher::{find_kiosk_browser, BrowserBinary};
-use crate::settings::resolve_settings_path;
+use crate::settings::{format_host_port, normalize_casaos_host, resolve_settings_path};
+use crate::telemetry::{CpuSample, NetSample, SystemInsightsCache, INSIGHTS_CACHE_TTL};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::env;
-use std::net::{SocketAddr, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-pub const STATUS_CACHE_TTL: Duration = Duration::from_secs(10);
+pub const STATUS_CACHE_TTL: Duration = Duration::from_secs(4);
 const TCP_PROBE_TIMEOUT_MS: u64 = 300;
+const DNS_POSITIVE_TTL: Duration = Duration::from_secs(60);
+const DNS_NEGATIVE_TTL: Duration = Duration::from_secs(30);
+const DNS_RESOLVE_TIMEOUT_MS: u64 = 1000;
+const DNS_CACHE_MAX_ENTRIES: usize = 64;
+const CASA_TOKEN_TTL: Duration = Duration::from_secs(3600);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CasaAuthKey {
+    pub host: String,
+    pub port: u16,
+    pub use_https: bool,
+    pub username: String,
+    pub password: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedCasaToken {
+    pub key: CasaAuthKey,
+    pub access_token: String,
+    pub cached_at: Instant,
+}
+
+#[derive(Debug, Clone)]
+pub struct DnsCacheEntry {
+    pub addrs: Vec<SocketAddr>,
+    pub cached_at: Instant,
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SystemStatus {
@@ -27,35 +57,52 @@ pub struct InstallerCapabilities {
     pub notes: String,
 }
 
+struct StatusCacheInner {
+    generation: u64,
+    entry: Option<(Instant, SystemStatus)>,
+}
+
 pub struct SystemStatusCache {
     ttl: Duration,
-    entry: Mutex<Option<(Instant, SystemStatus)>>,
+    inner: Mutex<StatusCacheInner>,
 }
 
 impl SystemStatusCache {
     pub fn new(ttl: Duration) -> Self {
         Self {
             ttl,
-            entry: Mutex::new(None),
+            inner: Mutex::new(StatusCacheInner {
+                generation: 0,
+                entry: None,
+            }),
         }
+    }
+
+    pub fn invalidate(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.generation = guard.generation.wrapping_add(1);
+        guard.entry = None;
     }
 
     pub fn get_or_refresh_with<F>(&self, probe: F) -> SystemStatus
     where
         F: FnOnce() -> SystemStatus,
     {
-        {
-            let guard = self.entry.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((cached_at, status)) = guard.as_ref() {
+        let captured_generation = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_at, status)) = guard.entry.as_ref() {
                 if cached_at.elapsed() < self.ttl {
                     return status.clone();
                 }
             }
-        }
+            guard.generation
+        };
 
         let fresh = probe();
-        let mut guard = self.entry.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some((Instant::now(), fresh.clone()));
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.generation == captured_generation {
+            guard.entry = Some((Instant::now(), fresh.clone()));
+        }
         fresh
     }
 }
@@ -66,6 +113,13 @@ pub struct AppState {
     pub settings_path: PathBuf,
     pub settings_lock: Mutex<()>,
     pub status_cache: SystemStatusCache,
+    pub insights_cache: SystemInsightsCache,
+    pub casaos_token_cache: Mutex<Option<CachedCasaToken>>,
+    pub casaos_dns_cache: Mutex<HashMap<String, DnsCacheEntry>>,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub cpu_sample: Mutex<Option<CpuSample>>,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub net_sample: Mutex<Option<NetSample>>,
     pub capabilities_cache: OnceLock<InstallerCapabilities>,
     pub browser_cache: OnceLock<Option<BrowserBinary>>,
 }
@@ -79,6 +133,11 @@ impl AppState {
             settings_path,
             settings_lock: Mutex::new(()),
             status_cache: SystemStatusCache::new(STATUS_CACHE_TTL),
+            insights_cache: SystemInsightsCache::new(INSIGHTS_CACHE_TTL),
+            casaos_token_cache: Mutex::new(None),
+            casaos_dns_cache: Mutex::new(HashMap::new()),
+            cpu_sample: Mutex::new(None),
+            net_sample: Mutex::new(None),
             capabilities_cache: OnceLock::new(),
             browser_cache: OnceLock::new(),
         }
@@ -95,6 +154,51 @@ impl AppState {
 
     pub fn kiosk_browser(&self) -> Option<&BrowserBinary> {
         self.browser_cache.get_or_init(find_kiosk_browser).as_ref()
+    }
+
+    pub fn get_cached_casa_token(&self, key: &CasaAuthKey) -> Option<String> {
+        let mut guard = self
+            .casaos_token_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.as_ref() {
+            if &entry.key == key && entry.cached_at.elapsed() < CASA_TOKEN_TTL {
+                return Some(entry.access_token.clone());
+            }
+        }
+        *guard = None;
+        None
+    }
+
+    pub fn set_cached_casa_token(&self, key: CasaAuthKey, access_token: String) {
+        let mut guard = self
+            .casaos_token_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some(CachedCasaToken {
+            key,
+            access_token,
+            cached_at: Instant::now(),
+        });
+    }
+
+    pub fn invalidate_casa_token_cache(&self) {
+        let mut guard = self
+            .casaos_token_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = None;
+    }
+
+    pub fn invalidate_all_caches(&self) {
+        self.status_cache.invalidate();
+        self.insights_cache.invalidate();
+        self.invalidate_casa_token_cache();
+        let mut dns_guard = self
+            .casaos_dns_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        dns_guard.clear();
     }
 }
 
@@ -195,17 +299,102 @@ pub fn detect_installer_capabilities() -> InstallerCapabilities {
     build_installer_capabilities(os, has_flatpak, has_pkexec, is_root, system_pkg_manager)
 }
 
-fn tcp_reachable(addr: &str, timeout_ms: u64) -> bool {
+pub(crate) fn tcp_reachable(addr: &str, timeout_ms: u64) -> bool {
     addr.parse::<SocketAddr>()
         .ok()
         .map(|sock| TcpStream::connect_timeout(&sock, Duration::from_millis(timeout_ms)).is_ok())
         .unwrap_or(false)
 }
 
+pub fn resolve_host_addrs(state: Option<&AppState>, host: &str, port: u16) -> Vec<SocketAddr> {
+    let clean_host = normalize_casaos_host(host);
+    if let Ok(ip) = clean_host.parse::<IpAddr>() {
+        return vec![SocketAddr::new(ip, port)];
+    }
+    if clean_host.eq_ignore_ascii_case("localhost") {
+        return vec![
+            SocketAddr::from(([127, 0, 0, 1], port)),
+            SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port)),
+        ];
+    }
+
+    let cache_key = format_host_port(&clean_host, port).to_ascii_lowercase();
+    if let Some(st) = state {
+        let mut guard = st
+            .casaos_dns_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get(&cache_key) {
+            let ttl = if entry.addrs.is_empty() {
+                DNS_NEGATIVE_TTL
+            } else {
+                DNS_POSITIVE_TTL
+            };
+            if entry.cached_at.elapsed() < ttl {
+                return entry.addrs.clone();
+            }
+        }
+        guard.remove(&cache_key);
+    }
+
+    let lookup_target = format_host_port(&clean_host, port);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let resolved = lookup_target
+            .as_str()
+            .to_socket_addrs()
+            .map(|iter| iter.take(4).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let _ = tx.send(resolved);
+    });
+
+    let addrs = rx
+        .recv_timeout(Duration::from_millis(DNS_RESOLVE_TIMEOUT_MS))
+        .unwrap_or_default();
+
+    if let Some(st) = state {
+        let mut guard = st
+            .casaos_dns_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= DNS_CACHE_MAX_ENTRIES {
+            guard.clear();
+        }
+        guard.insert(
+            cache_key,
+            DnsCacheEntry {
+                addrs: addrs.clone(),
+                cached_at: Instant::now(),
+            },
+        );
+    }
+
+    addrs
+}
+
+pub fn probe_host_tcp(state: Option<&AppState>, host: &str, port: u16, timeout_ms: u64) -> bool {
+    let addrs = resolve_host_addrs(state, host, port);
+    let timeout = Duration::from_millis(timeout_ms);
+    addrs
+        .into_iter()
+        .take(2)
+        .any(|sock| TcpStream::connect_timeout(&sock, timeout).is_ok())
+}
+
+#[allow(dead_code)]
 pub fn probe_system_status(config_path: String, casaos_port: u16) -> SystemStatus {
-    let casaos_addr = format!("127.0.0.1:{casaos_port}");
+    probe_system_status_for_host(None, config_path, "127.0.0.1", casaos_port)
+}
+
+pub fn probe_system_status_for_host(
+    state: Option<&AppState>,
+    config_path: String,
+    casaos_host: &str,
+    casaos_port: u16,
+) -> SystemStatus {
     let (casaos_online, network_online) = std::thread::scope(|s| {
-        let casaos_handle = s.spawn(|| tcp_reachable(&casaos_addr, TCP_PROBE_TIMEOUT_MS));
+        let casaos_handle =
+            s.spawn(|| probe_host_tcp(state, casaos_host, casaos_port, TCP_PROBE_TIMEOUT_MS));
         let dns1_handle = s.spawn(|| tcp_reachable("1.1.1.1:53", TCP_PROBE_TIMEOUT_MS));
         let dns2_handle = s.spawn(|| tcp_reachable("8.8.8.8:53", TCP_PROBE_TIMEOUT_MS));
 
@@ -285,5 +474,138 @@ mod tests {
 
         let linux_root = build_installer_capabilities("linux", false, false, true, Some("dnf"));
         assert!(linux_root.can_install_linux_apps);
+    }
+
+    #[test]
+    fn status_cache_invalidate_rejects_stale_in_flight_probe() {
+        let cache = std::sync::Arc::new(SystemStatusCache::new(Duration::from_secs(30)));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (proceed_tx, proceed_rx) = std::sync::mpsc::channel();
+
+        let cache_bg = std::sync::Arc::clone(&cache);
+        let handle = std::thread::spawn(move || {
+            cache_bg.get_or_refresh_with(|| {
+                started_tx.send(()).unwrap();
+                proceed_rx.recv().unwrap();
+                SystemStatus {
+                    network_online: false,
+                    casaos_online: false,
+                    config_path: "/stale".to_string(),
+                }
+            })
+        });
+
+        // Wait until the slow probe has captured generation and is in flight
+        started_rx.recv().unwrap();
+        // Invalidate while the probe is still running
+        cache.invalidate();
+        // Let the stale probe finish and attempt to store
+        proceed_tx.send(()).unwrap();
+        let returned_from_bg = handle.join().unwrap();
+        assert_eq!(returned_from_bg.config_path, "/stale");
+
+        // Cache must remain unpoisoned so the next call runs a fresh probe
+        let fresh_calls = AtomicUsize::new(0);
+        let next = cache.get_or_refresh_with(|| {
+            fresh_calls.fetch_add(1, Ordering::SeqCst);
+            SystemStatus {
+                network_online: true,
+                casaos_online: true,
+                config_path: "/fresh".to_string(),
+            }
+        });
+        assert_eq!(fresh_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(next.config_path, "/fresh");
+        assert!(next.casaos_online);
+
+        // And a second stale in-flight probe must not overwrite the fresh cached value
+        let (started_tx2, started_rx2) = std::sync::mpsc::channel();
+        let (proceed_tx2, proceed_rx2) = std::sync::mpsc::channel();
+        cache.invalidate();
+        let cache_bg2 = std::sync::Arc::clone(&cache);
+        let handle2 = std::thread::spawn(move || {
+            cache_bg2.get_or_refresh_with(|| {
+                started_tx2.send(()).unwrap();
+                proceed_rx2.recv().unwrap();
+                SystemStatus {
+                    network_online: false,
+                    casaos_online: false,
+                    config_path: "/stale-2".to_string(),
+                }
+            })
+        });
+
+        started_rx2.recv().unwrap();
+        cache.invalidate();
+        let newer = cache.get_or_refresh_with(|| SystemStatus {
+            network_online: true,
+            casaos_online: true,
+            config_path: "/newer".to_string(),
+        });
+        assert_eq!(newer.config_path, "/newer");
+
+        proceed_tx2.send(()).unwrap();
+        let _ = handle2.join().unwrap();
+
+        let cached_after = cache.get_or_refresh_with(|| {
+            panic!("newer cached entry must not be overwritten by stale in-flight probe")
+        });
+        assert_eq!(cached_after.config_path, "/newer");
+    }
+
+    #[test]
+    fn casaos_token_cache_keys_by_full_connection_tuple_and_invalidates() {
+        let state = AppState::new(PathBuf::from("/tmp/hometv_token_test/apps.json"));
+        let key1 = CasaAuthKey {
+            host: "127.0.0.1".to_string(),
+            port: 80,
+            use_https: false,
+            username: "admin".to_string(),
+            password: "pw1".to_string(),
+            token: String::new(),
+        };
+        let mut key2 = key1.clone();
+        key2.password = "pw2".to_string();
+
+        assert!(state.get_cached_casa_token(&key1).is_none());
+        state.set_cached_casa_token(key1.clone(), "tok-a".to_string());
+        assert_eq!(state.get_cached_casa_token(&key1).as_deref(), Some("tok-a"));
+        // Different password invalidates mismatch
+        assert!(state.get_cached_casa_token(&key2).is_none());
+
+        state.set_cached_casa_token(key1.clone(), "tok-b".to_string());
+        state.invalidate_all_caches();
+        assert!(state.get_cached_casa_token(&key1).is_none());
+    }
+
+    #[test]
+    fn resolve_host_addrs_handles_ip_literals_localhost_and_dns_cache() {
+        let state = AppState::new(PathBuf::from("/tmp/hometv_dns_test/apps.json"));
+
+        let v4 = resolve_host_addrs(Some(&state), "127.0.0.1", 8080);
+        assert_eq!(v4, vec!["127.0.0.1:8080".parse::<SocketAddr>().unwrap()]);
+
+        let v6 = resolve_host_addrs(Some(&state), "::1", 8080);
+        assert_eq!(v6, vec!["[::1]:8080".parse::<SocketAddr>().unwrap()]);
+
+        let lh = resolve_host_addrs(Some(&state), "localhost", 80);
+        assert!(!lh.is_empty());
+
+        // Pre-seed DNS cache and verify cached lookup avoids real DNS
+        {
+            let mut guard = state.casaos_dns_cache.lock().unwrap();
+            guard.insert(
+                "casaos.local:80".to_string(),
+                DnsCacheEntry {
+                    addrs: vec!["192.168.1.50:80".parse().unwrap()],
+                    cached_at: Instant::now(),
+                },
+            );
+        }
+        let cached = resolve_host_addrs(Some(&state), "casaos.local", 80);
+        assert_eq!(cached, vec!["192.168.1.50:80".parse::<SocketAddr>().unwrap()]);
+
+        state.invalidate_all_caches();
+        assert!(state.casaos_dns_cache.lock().unwrap().is_empty());
     }
 }

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -326,6 +327,144 @@ pub fn delete_app_from_path(path: &Path, id: &str) -> Result<Vec<AppEntry>, Stri
     Ok(apps)
 }
 
+pub fn apply_app_order_and_visibility(
+    apps: &[AppEntry],
+    app_order: &[String],
+    hidden_app_ids: &[String],
+) -> Vec<AppEntry> {
+    let hidden: HashSet<&str> = hidden_app_ids
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let mut added: HashSet<String> = HashSet::with_capacity(apps.len());
+    let mut ordered: Vec<AppEntry> = Vec::with_capacity(apps.len());
+
+    for raw_id in app_order {
+        let id = raw_id.trim();
+        if id.is_empty() || hidden.contains(id) || added.contains(id) {
+            continue;
+        }
+        if let Some(app) = apps.iter().find(|a| a.id == id) {
+            added.insert(app.id.clone());
+            ordered.push(app.clone());
+        }
+    }
+
+    for app in apps {
+        if hidden.contains(app.id.as_str()) || added.contains(&app.id) {
+            continue;
+        }
+        added.insert(app.id.clone());
+        ordered.push(app.clone());
+    }
+
+    ordered
+}
+
+#[allow(dead_code)]
+pub fn prune_stale_app_ids(ids: &[String], apps: &[AppEntry]) -> Vec<String> {
+    let valid_ids: HashSet<&str> = apps.iter().map(|a| a.id.as_str()).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut pruned = Vec::new();
+
+    for raw_id in ids {
+        let id = raw_id.trim();
+        if id.is_empty() || !valid_ids.contains(id) {
+            continue;
+        }
+        let owned = id.to_string();
+        if seen.insert(owned.clone()) {
+            pruned.push(owned);
+        }
+    }
+
+    pruned
+}
+
+pub fn validate_apps_list(apps: Vec<AppEntry>) -> Result<Vec<AppEntry>, String> {
+    if apps.is_empty() {
+        return Err("La lista delle app nel backup non può essere vuota.".to_string());
+    }
+
+    let mut seen_ids = HashSet::new();
+    let mut validated = Vec::with_capacity(apps.len());
+
+    for entry in apps {
+        let id = entry.id.trim().to_string();
+        if id.is_empty()
+            || id.len() > 128
+            || id.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err("ID app non valido nel backup.".to_string());
+        }
+
+        let name = entry.name.trim().to_string();
+        if name.is_empty() || name.chars().any(|c| c.is_control()) {
+            return Err(format!("Nome non valido per l'app '{id}'."));
+        }
+
+        let raw_target = entry.target.trim().to_string();
+        if raw_target.is_empty() {
+            return Err(format!("Target vuoto per l'app '{id}'."));
+        }
+
+        let target = match entry.app_type {
+            AppType::KioskUrl => validate_app_url(&raw_target)
+                .map_err(|e| format!("URL non valido per l'app '{id}': {e}"))?,
+            AppType::Command => {
+                if raw_target.chars().any(|c| c.is_control()) {
+                    return Err(format!(
+                        "Il comando per l'app '{id}' contiene caratteri di controllo non validi."
+                    ));
+                }
+                raw_target
+            }
+        };
+
+        let icon = {
+            let trimmed = entry.icon.trim();
+            if trimmed.is_empty() {
+                match entry.app_type {
+                    AppType::KioskUrl => "globe".to_string(),
+                    AppType::Command => "terminal".to_string(),
+                }
+            } else {
+                trimmed.to_string()
+            }
+        };
+
+        if !seen_ids.insert(id.clone()) {
+            continue;
+        }
+
+        let clean_opt = |opt: Option<String>| {
+            opt.map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+
+        validated.push(AppEntry {
+            id,
+            name,
+            description: clean_opt(entry.description),
+            icon,
+            app_type: entry.app_type,
+            target,
+            user_agent: clean_opt(entry.user_agent),
+            accent: clean_opt(entry.accent),
+            category: clean_opt(entry.category),
+            source: clean_opt(entry.source),
+        });
+    }
+
+    if validated.is_empty() {
+        return Err("La lista delle app nel backup non può essere vuota.".to_string());
+    }
+
+    Ok(validated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,5 +620,61 @@ mod tests {
         assert!(!leftover_tmp);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_app_order_and_visibility_orders_hides_and_appends_remaining() {
+        let presets = default_presets(); // jellyfin, youtube-tv, casaos
+        let order = vec![
+            "unknown-id".to_string(),
+            "casaos".to_string(),
+            "casaos".to_string(),
+            "jellyfin".to_string(),
+        ];
+        let hidden = vec!["youtube-tv".to_string()];
+
+        let result = apply_app_order_and_visibility(&presets, &order, &hidden);
+        let ids: Vec<&str> = result.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["casaos", "jellyfin"]);
+
+        // App not listed in order still appends in original apps.json order
+        let result_all_visible = apply_app_order_and_visibility(&presets, &["casaos".to_string()], &[]);
+        let ids_all: Vec<&str> = result_all_visible.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids_all, vec!["casaos", "jellyfin", "youtube-tv"]);
+    }
+
+    #[test]
+    fn prune_stale_app_ids_removes_unknown_and_duplicates() {
+        let presets = default_presets();
+        let ids = vec![
+            "ghost".to_string(),
+            "casaos".to_string(),
+            "casaos".to_string(),
+            "jellyfin".to_string(),
+            "".to_string(),
+        ];
+        assert_eq!(prune_stale_app_ids(&ids, &presets), vec!["casaos", "jellyfin"]);
+    }
+
+    #[test]
+    fn validate_apps_list_rejects_empty_invalid_schemes_and_deduplicates() {
+        assert!(validate_apps_list(vec![]).is_err());
+
+        let mut bad_url = default_presets();
+        bad_url[0].target = "javascript:alert(1)".to_string();
+        assert!(validate_apps_list(bad_url).is_err());
+
+        let mut bad_cmd = default_presets();
+        bad_cmd[0].app_type = AppType::Command;
+        bad_cmd[0].target = "echo\nhi".to_string();
+        assert!(validate_apps_list(bad_cmd).is_err());
+
+        let mut dup = default_presets();
+        let mut clone = dup[0].clone();
+        clone.name = "Jellyfin Duplicate".to_string();
+        dup.push(clone);
+        let cleaned = validate_apps_list(dup).expect("validates and deduplicates");
+        assert_eq!(cleaned.len(), 3);
+        assert_eq!(cleaned[0].name, "Jellyfin");
     }
 }

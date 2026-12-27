@@ -3,6 +3,7 @@ use crate::system::find_in_path;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const REAPER_STACK_SIZE_BYTES: usize = 64 * 1024;
 
@@ -234,7 +235,11 @@ pub fn wrap_terminal_command(terminal_bin: &Path, exec_cmd: &str) -> Result<Stri
     Ok(quote_command_parts(&wrapped))
 }
 
-fn spawn_and_reap(mut cmd: Command) -> Result<(), String> {
+fn spawn_and_reap_with_exit<F>(mut cmd: Command, on_exit: Option<F>) -> Result<(), String>
+where
+    F: FnOnce(Duration) + Send + 'static,
+{
+    let started_at = Instant::now();
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -242,17 +247,29 @@ fn spawn_and_reap(mut cmd: Command) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("Impossibile avviare il processo: {e}"))?;
 
-    let _ = std::thread::Builder::new()
-        .name("hometv-reaper".to_string())
-        .stack_size(REAPER_STACK_SIZE_BYTES)
-        .spawn(move || {
-            let _ = child.wait();
-        });
+    let mut builder = std::thread::Builder::new().name("hometv-reaper".to_string());
+    if on_exit.is_none() {
+        builder = builder.stack_size(REAPER_STACK_SIZE_BYTES);
+    }
+
+    let _ = builder.spawn(move || {
+        let _ = child.wait();
+        if let Some(cb) = on_exit {
+            cb(started_at.elapsed());
+        }
+    });
 
     Ok(())
 }
 
-pub fn launch_app_entry(entry: &AppEntry, browser: Option<&BrowserBinary>) -> Result<String, String> {
+fn launch_app_entry_inner<F>(
+    entry: &AppEntry,
+    browser: Option<&BrowserBinary>,
+    on_exit: Option<F>,
+) -> Result<String, String>
+where
+    F: FnOnce(Duration) + Send + 'static,
+{
     match entry.app_type {
         AppType::KioskUrl => {
             let valid_url = validate_app_url(&entry.target)?;
@@ -266,7 +283,7 @@ pub fn launch_app_entry(entry: &AppEntry, browser: Option<&BrowserBinary>) -> Re
             let mut cmd = Command::new(&browser.path);
             cmd.args(&args);
 
-            spawn_and_reap(cmd).map_err(|e| {
+            spawn_and_reap_with_exit(cmd, on_exit).map_err(|e| {
                 format!("Impossibile avviare il browser ({}): {e}", browser.path.display())
             })?;
 
@@ -280,11 +297,28 @@ pub fn launch_app_entry(entry: &AppEntry, browser: Option<&BrowserBinary>) -> Re
 
             let mut cmd = Command::new(program);
             cmd.args(args);
-            spawn_and_reap(cmd).map_err(|e| format!("Impossibile eseguire '{program}': {e}"))?;
+            spawn_and_reap_with_exit(cmd, on_exit)
+                .map_err(|e| format!("Impossibile eseguire '{program}': {e}"))?;
 
             Ok(format!("Avvio di {}...", entry.name))
         }
     }
+}
+
+#[allow(dead_code)]
+pub fn launch_app_entry(entry: &AppEntry, browser: Option<&BrowserBinary>) -> Result<String, String> {
+    launch_app_entry_inner(entry, browser, None::<fn(Duration)>)
+}
+
+pub fn launch_app_entry_with_exit<F>(
+    entry: &AppEntry,
+    browser: Option<&BrowserBinary>,
+    on_exit: F,
+) -> Result<String, String>
+where
+    F: FnOnce(Duration) + Send + 'static,
+{
+    launch_app_entry_inner(entry, browser, Some(on_exit))
 }
 
 #[cfg(test)]
@@ -368,5 +402,32 @@ mod tests {
             xfce_parts,
             vec!["/usr/bin/xfce4-terminal", "-x", "htop", "-d", "5"]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn launch_app_entry_with_exit_fires_callback_on_process_exit() {
+        let entry = AppEntry {
+            id: "true-cmd".to_string(),
+            name: "True".to_string(),
+            description: None,
+            icon: "terminal".to_string(),
+            app_type: AppType::Command,
+            target: "true".to_string(),
+            user_agent: None,
+            accent: None,
+            category: None,
+            source: None,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let msg = launch_app_entry_with_exit(&entry, None, move |elapsed| {
+            let _ = tx.send(elapsed);
+        })
+        .expect("true command spawns");
+        assert!(msg.contains("True"));
+        let elapsed = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("exit callback should fire");
+        assert!(elapsed < Duration::from_secs(2));
     }
 }

@@ -26,9 +26,20 @@ Many home servers run on repurposed mini-PCs, old laptops, or quiet desktops plu
 - Features an **Apple tvOS × Gemini Intelligence** startup animation (iridescent orbiting prism aurora, Pixel-style perimeter glow, Liquid Glass emblem with diagonal specular sweep, and 4-point Gemini spark) — skippable anytime via keyboard, click, or gamepad, and automatically shortened when `prefers-reduced-motion` is enabled.
 
 ### Customizable Wallpapers & Depth Effect Clock
-- **5 Built-in Presets**: *Tokyo Twilight* (real aerial photo with Tokyo Tower Depth Effect), *Kyoto Neon Rain*, *Fuji Aurora*, *Midnight Pacific*, and *Obsidian Minimal*.
+- **5 Real Photographic Presets**: *Tokyo Twilight* (aerial photo with Tokyo Tower Depth Effect), *Kyoto Neon Rain*, *Fuji Aurora*, *Midnight Pacific*, and *Obsidian Prism* — all bundled locally as lightweight compressed JPEGs in `public/`.
 - **Custom Wallpaper**: Upload any local image from disk (automatically resized and compressed to keep RAM low) or paste any `http(s)://` image URL.
 - **Tunable Readability**: Adjustable background dimmer slider, toggleable Depth Effect, 24h/12h clock format, and *Hero* vs *Compact* clock styles.
+
+### Authentic Apple tvOS Surfaces & Motion
+- **Custom CasaOS Server Manager** (`H` / StatusBar pill / Control Center): Direct server-managed integration with the CasaOS API through a zero-crate Rust HTTP/HTTPS client (configurable host/IP, port, HTTPS, optional credentials/token). Lists and controls installed CasaOS/Docker apps & containers (**Start / Stop / Restart**), displays system services, storage/disk health & usage, network interfaces & mapped ports, and provides quick launch into the CasaOS Web UI — with clean offline/unauthenticated fallbacks.
+- **Cinematic App-Launch Transitions**: Launching an app triggers a smooth Apple tvOS card zoom/expansion transition (`LaunchTransition`) and automatically returns cleanly when the external app closes (`hometv://app-exited`) or regains focus.
+- **3D Parallax & Specular Tilt**: Focused 16:9 Liquid Glass cards respond with subtle `requestAnimationFrame`-driven 3D parallax tilt and diagonal glass specular sheen, all strictly GPU-composited (`transform` & `opacity`).
+- **Collapsible Control Center** (`C` / Gamepad `Start`): Slide-over Apple tvOS Control Center for quick toggles (CasaOS Manager, fullscreen, Liquid Glass tier, Screen Saver, quick Settings/Search, live CPU/RAM/temp/services snapshot).
+- **App Switcher & Quick Search** (`/` / `F` / `Ctrl|Cmd+K` / Gamepad `X`): tvOS-style fast search and recent app switcher.
+- **4-Style Idle Screen Saver** (`L` or automatic on idle): Choose between **Aerial** (classic tvOS), **Dynamic** (crossfading rotating photographic aerials, GPU-composited iridescent Liquid Prism aurora ribbons, ambient floating bokeh motes, kinetic breathing clock, and floating telemetry/services dock), **Minimal** (OLED-friendly tranquil clock), and **Dashboard** (living-room server HUD with live CPU/temp/RAM/network & CasaOS services). Preserves OLED pixel-shift drift and zero idle telemetry polling when closed.
+
+### Expanded Settings & Management Utilities (`settings.json`)
+- **5-Tab Settings Panel** (`S`): *Wallpaper*, *Appearance* (Liquid Glass tiers, animation intensity, reduced-effects mode for vintage GPUs, grid density & columns), *Screensaver* (4 styles, widgets, date/time format, idle minutes), *CasaOS* (host/port/HTTPS/credentials/token, live connection test, refresh intervals), and *Apps & System* (reorder or hide/unhide apps without deleting them, JSON settings/apps backup export & import with credential protection, and one-click system/CasaOS diagnostics).
 
 ### Liquid Glass & Low-RAM Performance Modes
 - **3 Liquid Glass Quality Tiers**: *Ultra Glass* (full blur & saturation), *Balanced* (lighter blur for older integrated GPUs), and *Performance* (zero `backdrop-filter` blur for maximum frame rate on vintage hardware).
@@ -49,12 +60,16 @@ Many home servers run on repurposed mini-PCs, old laptops, or quiet desktops plu
 
 | Action | Keyboard / Remote | Xbox / Gamepad |
 | --- | --- | --- |
-| Navigate grid | `↑` `↓` `←` `→` | D-Pad / Left Stick |
+| Navigate 3 zones (Top Bar, Top Shelf, Grid) | `↑` `↓` `←` `→` | D-Pad / Left Stick |
 | Launch / Select | `Enter` / `Space` | `A` |
-| Back / Close modal | `Esc` | `B` |
+| Back / Close overlay or modal | `Esc` | `B` |
+| Open CasaOS Manager | `H` | *(via Top Bar / Control Center)* |
+| Open Control Center | `C` | `Start` / `Menu` |
+| Open App Switcher / Quick Search | `/` · `F` · `Ctrl/Cmd+K` | `X` |
 | Open Store / Add App | `A` or `+` | `Y` |
-| Open Settings | `S` | *(via Status Bar)* |
-| Remove focused app | `Delete` / `Backspace` | *(via card `×`)* |
+| Open Settings | `S` | *(via Top Bar / Control Center)* |
+| Trigger Idle Screen Saver | `L` | *(via Control Center)* |
+| Remove focused app | `Delete` | *(via card `×`)* |
 | Toggle Fullscreen | `F11` | — |
 
 *(Gamepad polling only activates when a controller is connected — 0% idle CPU overhead otherwise.)*

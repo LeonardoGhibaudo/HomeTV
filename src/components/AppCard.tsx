@@ -1,5 +1,6 @@
-import React, { useEffect, useRef } from "react";
-import { AppEntry } from "../types";
+import React, { useCallback, useEffect, useRef } from "react";
+import { getInputModality, setInputModality } from "../hooks/useNavigation";
+import { AnimationIntensity, AppEntry } from "../types";
 import { AppIcon } from "./AppIcon";
 
 interface AppCardProps {
@@ -7,18 +8,42 @@ interface AppCardProps {
   isFocused: boolean;
   showLabel: boolean;
   accentOverride?: string;
+  animationsEnabled?: boolean;
+  animationIntensity?: AnimationIntensity;
+  reducedEffects?: boolean;
+  parallaxTilt?: boolean;
   onFocus: () => void;
   onActivate: () => void;
   onDelete: (app: AppEntry) => void;
 }
 
-function getScrollBehavior(): ScrollBehavior {
-  if (typeof window !== "undefined" && window.matchMedia) {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? "auto"
-      : "smooth";
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || !window.matchMedia) return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function getScrollBehavior(
+  animationsEnabled: boolean,
+  animationIntensity: AnimationIntensity
+): ScrollBehavior {
+  if (
+    !animationsEnabled ||
+    animationIntensity === "minimal" ||
+    prefersReducedMotion()
+  ) {
+    return "auto";
   }
   return "smooth";
+}
+
+function resetTiltVars(el: HTMLElement | null): void {
+  if (!el) return;
+  el.style.setProperty("--tilt-x", "0deg");
+  el.style.setProperty("--tilt-y", "0deg");
+  el.style.setProperty("--icon-tx", "0px");
+  el.style.setProperty("--icon-ty", "0px");
+  el.style.setProperty("--sheen-tx", "0%");
+  el.style.setProperty("--sheen-ty", "0%");
 }
 
 export const AppCard: React.FC<AppCardProps> = React.memo(
@@ -27,71 +52,237 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
     isFocused,
     showLabel,
     accentOverride,
+    animationsEnabled = true,
+    animationIntensity = "full",
+    reducedEffects = false,
+    parallaxTilt = true,
     onFocus,
     onActivate,
     onDelete,
   }) => {
     const cardRef = useRef<HTMLDivElement>(null);
+    const shellRef = useRef<HTMLDivElement>(null);
+    const rafRef = useRef<number | null>(null);
+    const impulseTimerRef = useRef<number | null>(null);
+    const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+    const prevFocusedRef = useRef(false);
+
     const accent = accentOverride || app.accent || "#38BDF8";
+    const isMinimalMotion =
+      !animationsEnabled ||
+      animationIntensity === "minimal" ||
+      prefersReducedMotion();
+    const tiltActive = !isMinimalMotion && parallaxTilt && !reducedEffects;
 
     useEffect(() => {
       if (isFocused && cardRef.current) {
         cardRef.current.scrollIntoView({
-          behavior: getScrollBehavior(),
+          behavior: getScrollBehavior(animationsEnabled, animationIntensity),
           block: "nearest",
           inline: "nearest",
         });
       }
-    }, [isFocused]);
+    }, [isFocused, animationsEnabled, animationIntensity]);
+
+    // Brief directional GPU tilt impulse on keyboard/gamepad focus entry; reset on blur
+    useEffect(() => {
+      const wasFocused = prevFocusedRef.current;
+      prevFocusedRef.current = isFocused;
+
+      if (!isFocused) {
+        if (rafRef.current !== null) {
+          cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+        if (impulseTimerRef.current !== null) {
+          window.clearTimeout(impulseTimerRef.current);
+          impulseTimerRef.current = null;
+        }
+        resetTiltVars(shellRef.current);
+        return;
+      }
+
+      if (!wasFocused && tiltActive && getInputModality() === "key") {
+        const shell = shellRef.current;
+        if (shell) {
+          const factor = animationIntensity === "balanced" ? 0.65 : 1;
+          shell.style.setProperty("--tilt-x", `${(-2.2 * factor).toFixed(2)}deg`);
+          shell.style.setProperty("--tilt-y", `${(2.6 * factor).toFixed(2)}deg`);
+          shell.style.setProperty("--icon-tx", `${(-3 * factor).toFixed(2)}px`);
+          shell.style.setProperty("--icon-ty", `${(-2 * factor).toFixed(2)}px`);
+          shell.style.setProperty("--sheen-tx", `${(-6 * factor).toFixed(2)}%`);
+          shell.style.setProperty("--sheen-ty", `${(-4 * factor).toFixed(2)}%`);
+          impulseTimerRef.current = window.setTimeout(() => {
+            impulseTimerRef.current = null;
+            resetTiltVars(shellRef.current);
+          }, 95);
+        }
+      }
+    }, [isFocused, tiltActive, animationIntensity]);
+
+    useEffect(() => {
+      if (!tiltActive) {
+        resetTiltVars(shellRef.current);
+      }
+    }, [tiltActive]);
+
+    useEffect(() => {
+      return () => {
+        if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+        if (impulseTimerRef.current !== null) {
+          window.clearTimeout(impulseTimerRef.current);
+        }
+      };
+    }, []);
+
+    const handlePointerMove = useCallback(
+      (e: React.PointerEvent<HTMLDivElement>) => {
+        const prev = lastPointerPosRef.current;
+        if (prev) {
+          const dx = e.clientX - prev.x;
+          const dy = e.clientY - prev.y;
+          if (dx * dx + dy * dy > 16) {
+            setInputModality("pointer");
+            if (!isFocused) {
+              onFocus();
+            }
+            lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+          }
+        } else {
+          lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+        }
+
+        if (!tiltActive) return;
+        const shell = shellRef.current;
+        if (!shell) return;
+
+        const rect = shell.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+        const clampedX = Math.max(-1, Math.min(1, nx));
+        const clampedY = Math.max(-1, Math.min(1, ny));
+
+        if (rafRef.current !== null) {
+          cancelAnimationFrame(rafRef.current);
+        }
+        rafRef.current = requestAnimationFrame(() => {
+          rafRef.current = null;
+          const target = shellRef.current;
+          if (!target) return;
+          const factor = animationIntensity === "balanced" ? 0.65 : 1;
+          target.style.setProperty(
+            "--tilt-x",
+            `${(-clampedY * 5.2 * factor).toFixed(2)}deg`
+          );
+          target.style.setProperty(
+            "--tilt-y",
+            `${(clampedX * 5.5 * factor).toFixed(2)}deg`
+          );
+          target.style.setProperty(
+            "--icon-tx",
+            `${(clampedX * 5.5 * factor).toFixed(2)}px`
+          );
+          target.style.setProperty(
+            "--icon-ty",
+            `${(clampedY * 4.2 * factor).toFixed(2)}px`
+          );
+          target.style.setProperty(
+            "--sheen-tx",
+            `${(clampedX * 14 * factor).toFixed(2)}%`
+          );
+          target.style.setProperty(
+            "--sheen-ty",
+            `${(clampedY * 10 * factor).toFixed(2)}%`
+          );
+        });
+      },
+      [isFocused, onFocus, tiltActive, animationIntensity]
+    );
+
+    const handlePointerLeave = useCallback(() => {
+      lastPointerPosRef.current = null;
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      resetTiltVars(shellRef.current);
+    }, []);
 
     return (
-      <div ref={cardRef} className="flex flex-col items-center contain-card">
-        {/* Outer lifting shell: NOT overflow-hidden so focus glow & shadow are never clipped */}
+      <div
+        ref={cardRef}
+        data-app-card-id={app.id}
+        className="flex flex-col items-center contain-card scroll-mt-6 scroll-mb-8"
+      >
+        {/* Outer lifting shell: sibling main button + delete button (zero nested interactive elements) */}
         <div
-          role="button"
-          tabIndex={0}
-          aria-label={`Avvia ${app.name}`}
-          aria-pressed={isFocused}
-          onMouseEnter={onFocus}
-          onFocus={onFocus}
-          onClick={onActivate}
+          ref={shellRef}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
           style={{ "--card-glow": `${accent}88` } as React.CSSProperties}
-          className={`tv-card-shell group aspect-video w-full cursor-pointer outline-none ${
+          className={`tv-card-shell group aspect-video w-full ${
             isFocused
               ? "tv-card-shell-focused z-10 opacity-100"
               : "opacity-90 hover:opacity-100"
           }`}
         >
-          {/* Unclipped outer luminous focus ring + glow */}
-          <div className="tv-card-focus-ring" aria-hidden="true" />
+          <div className="tv-card-tilt-layer relative w-full h-full">
+            {/* Unclipped outer luminous focus ring + glow */}
+            <div className="tv-card-focus-ring" aria-hidden="true" />
 
-          {/* Inner clipped Liquid Glass surface */}
-          <div
-            style={{
-              background: `linear-gradient(140deg, ${accent}38 0%, rgba(18, 23, 38, 0.58) 54%, rgba(10, 13, 22, 0.76) 100%)`,
-            }}
-            className="tv-card-surface relative w-full h-full rounded-[20px] overflow-hidden flex items-center justify-center p-5"
-          >
-            {/* Specular liquid glass diagonal sheen */}
-            <div
-              className={`pointer-events-none absolute inset-0 liquid-sheen transition-opacity duration-250 ${
-                isFocused ? "opacity-100" : "opacity-45"
-              }`}
-              aria-hidden="true"
-            />
-
-            {/* Soft colored inner aura */}
-            <div
-              className={`pointer-events-none absolute -top-10 -left-10 w-40 h-40 rounded-full transition-opacity duration-300 ${
-                isFocused ? "opacity-45" : "opacity-20"
-              }`}
+            {/* Sibling primary activation button */}
+            <button
+              type="button"
+              aria-label={`Avvia ${app.name}`}
+              aria-pressed={isFocused}
+              onFocus={onFocus}
+              onClick={onActivate}
               style={{
-                background: `radial-gradient(circle, ${accent} 0%, transparent 72%)`,
+                background: reducedEffects
+                  ? `linear-gradient(140deg, ${accent}2e 0%, rgba(18, 23, 38, 0.9) 62%, rgba(10, 13, 22, 0.96) 100%)`
+                  : `linear-gradient(140deg, ${accent}38 0%, rgba(18, 23, 38, 0.58) 54%, rgba(10, 13, 22, 0.76) 100%)`,
               }}
-              aria-hidden="true"
-            />
+              className="tv-card-surface relative w-full h-full overflow-hidden flex items-center justify-center cursor-pointer outline-none"
+            >
+              {/* Specular liquid glass diagonal sheen */}
+              {!reducedEffects && (
+                <div
+                  className={`pointer-events-none absolute -inset-4 liquid-sheen tv-card-sheen-layer ${
+                    isFocused ? "opacity-100" : "opacity-45"
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
 
-            {/* Subtle remove button in top-right corner */}
+              {/* Soft colored inner aura (suppressed in reducedEffects) */}
+              {!reducedEffects && (
+                <div
+                  className={`tv-ambient-bloom pointer-events-none absolute -top-10 -left-10 w-40 h-40 rounded-full transition-opacity duration-300 ${
+                    isFocused ? "opacity-45" : "opacity-20"
+                  }`}
+                  style={{
+                    background: `radial-gradient(circle, ${accent} 0%, transparent 72%)`,
+                  }}
+                  aria-hidden="true"
+                />
+              )}
+
+              {/* Center crisp artwork with depth parallax */}
+              <div className="relative z-10 flex items-center justify-center tv-card-icon-layer">
+                <AppIcon
+                  icon={app.icon}
+                  className={`tv-card-icon-svg text-white ${
+                    reducedEffects
+                      ? ""
+                      : "drop-shadow-[0_8px_20px_rgba(0,0,0,0.45)]"
+                  }`}
+                />
+              </div>
+            </button>
+
+            {/* Sibling remove button in top-right corner */}
             <button
               type="button"
               title={`Rimuovi ${app.name}`}
@@ -100,10 +291,10 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
                 e.stopPropagation();
                 onDelete(app);
               }}
-              className={`tv-pill-btn absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-full flex items-center justify-center bg-black/60 border border-white/20 text-white/85 hover:bg-rose-500/90 hover:text-white cursor-pointer ${
+              className={`tv-pill-btn absolute top-2.5 right-2.5 z-30 w-7 h-7 rounded-full flex items-center justify-center bg-black/65 border border-white/25 text-white/85 hover:bg-rose-500/90 hover:text-white cursor-pointer ${
                 isFocused
-                  ? "opacity-80 hover:opacity-100"
-                  : "opacity-0 group-hover:opacity-85"
+                  ? "opacity-85 hover:opacity-100"
+                  : "opacity-0 group-hover:opacity-85 focus-visible:opacity-100"
               }`}
             >
               <svg viewBox="0 0 20 20" fill="none" className="w-3.5 h-3.5">
@@ -115,27 +306,17 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
                 />
               </svg>
             </button>
-
-            {/* Center crisp artwork */}
-            <div
-              className={`relative z-10 flex items-center justify-center transition-transform duration-250 ${
-                isFocused ? "scale-110" : "scale-100"
-              }`}
-            >
-              <AppIcon
-                icon={app.icon}
-                className="w-14 h-14 lg:w-[4.25rem] lg:h-[4.25rem] text-white drop-shadow-[0_8px_20px_rgba(0,0,0,0.45)]"
-              />
-            </div>
           </div>
         </div>
 
         {/* Classic tvOS floating label underneath card */}
         {showLabel && (
           <span
-            className={`mt-2.5 text-sm lg:text-[15px] font-medium tracking-tight truncate max-w-full px-2 transition-[transform,opacity] duration-200 ${
+            className={`tv-card-label font-medium tracking-tight truncate max-w-full px-2 ${
               isFocused
-                ? "text-white opacity-100 translate-y-0.5 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"
+                ? `text-white opacity-100 ${
+                    isMinimalMotion ? "translate-y-0" : "translate-y-0.5"
+                  } ${reducedEffects ? "" : "drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"}`
                 : "text-white opacity-60 translate-y-0"
             }`}
           >
@@ -152,62 +333,107 @@ AppCard.displayName = "AppCard";
 interface AddAppCardProps {
   isFocused: boolean;
   showLabel: boolean;
+  animationsEnabled?: boolean;
+  animationIntensity?: AnimationIntensity;
+  reducedEffects?: boolean;
   onFocus: () => void;
   onActivate: () => void;
 }
 
 export const AddAppCard: React.FC<AddAppCardProps> = React.memo(
-  ({ isFocused, showLabel, onFocus, onActivate }) => {
+  ({
+    isFocused,
+    showLabel,
+    animationsEnabled = true,
+    animationIntensity = "full",
+    reducedEffects = false,
+    onFocus,
+    onActivate,
+  }) => {
     const cardRef = useRef<HTMLDivElement>(null);
+    const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+    const isMinimalMotion =
+      !animationsEnabled ||
+      animationIntensity === "minimal" ||
+      prefersReducedMotion();
 
     useEffect(() => {
       if (isFocused && cardRef.current) {
         cardRef.current.scrollIntoView({
-          behavior: getScrollBehavior(),
+          behavior: getScrollBehavior(animationsEnabled, animationIntensity),
           block: "nearest",
           inline: "nearest",
         });
       }
-    }, [isFocused]);
+    }, [isFocused, animationsEnabled, animationIntensity]);
+
+    const handlePointerMove = useCallback(
+      (e: React.PointerEvent<HTMLButtonElement>) => {
+        const prev = lastPointerPosRef.current;
+        if (prev) {
+          const dx = e.clientX - prev.x;
+          const dy = e.clientY - prev.y;
+          if (dx * dx + dy * dy > 16) {
+            setInputModality("pointer");
+            if (!isFocused) {
+              onFocus();
+            }
+            lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+          }
+        } else {
+          lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+        }
+      },
+      [isFocused, onFocus]
+    );
 
     return (
-      <div ref={cardRef} className="flex flex-col items-center contain-card">
+      <div
+        ref={cardRef}
+        data-app-card-id="__add__"
+        className="flex flex-col items-center contain-card scroll-mt-6 scroll-mb-8"
+      >
         <div
-          role="button"
-          tabIndex={0}
-          aria-label="Aggiungi nuova applicazione"
-          aria-pressed={isFocused}
-          onMouseEnter={onFocus}
-          onFocus={onFocus}
-          onClick={onActivate}
           style={
             {
               "--card-glow": "rgba(255, 255, 255, 0.38)",
             } as React.CSSProperties
           }
-          className={`tv-card-shell aspect-video w-full cursor-pointer outline-none ${
+          className={`tv-card-shell aspect-video w-full ${
             isFocused
               ? "tv-card-shell-focused z-10 opacity-100"
               : "opacity-80 hover:opacity-100"
           }`}
         >
           <div className="tv-card-focus-ring" aria-hidden="true" />
-          <div
-            style={{
-              background:
-                "linear-gradient(140deg, rgba(255, 255, 255, 0.14) 0%, rgba(20, 24, 38, 0.48) 100%)",
+          <button
+            type="button"
+            aria-label="Aggiungi nuova applicazione"
+            aria-pressed={isFocused}
+            onPointerMove={handlePointerMove}
+            onPointerLeave={() => {
+              lastPointerPosRef.current = null;
             }}
-            className="tv-card-surface relative w-full h-full rounded-[20px] overflow-hidden border-dashed flex items-center justify-center p-5"
+            onFocus={onFocus}
+            onClick={onActivate}
+            style={{
+              background: reducedEffects
+                ? "linear-gradient(140deg, rgba(255, 255, 255, 0.12) 0%, rgba(16, 20, 32, 0.92) 100%)"
+                : "linear-gradient(140deg, rgba(255, 255, 255, 0.14) 0%, rgba(20, 24, 38, 0.48) 100%)",
+            }}
+            className="tv-card-surface relative w-full h-full overflow-hidden border-dashed flex items-center justify-center cursor-pointer outline-none"
           >
+            {!reducedEffects && (
+              <div
+                className={`pointer-events-none absolute inset-0 liquid-sheen transition-opacity duration-200 ${
+                  isFocused ? "opacity-90" : "opacity-35"
+                }`}
+                aria-hidden="true"
+              />
+            )}
             <div
-              className={`pointer-events-none absolute inset-0 liquid-sheen transition-opacity duration-250 ${
-                isFocused ? "opacity-90" : "opacity-35"
-              }`}
-              aria-hidden="true"
-            />
-            <div
-              className={`relative z-10 w-12 h-12 rounded-full bg-white/15 border border-white/30 flex items-center justify-center text-white shadow-inner transition-transform duration-250 ${
-                isFocused ? "scale-110" : "scale-100"
+              className={`relative z-10 w-12 h-12 rounded-full bg-white/15 border border-white/30 flex items-center justify-center text-white transition-transform duration-200 ${
+                isFocused && !isMinimalMotion ? "scale-110" : "scale-100"
               }`}
             >
               <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6">
@@ -219,14 +445,16 @@ export const AddAppCard: React.FC<AddAppCardProps> = React.memo(
                 />
               </svg>
             </div>
-          </div>
+          </button>
         </div>
 
         {showLabel && (
           <span
-            className={`mt-2.5 text-sm lg:text-[15px] font-medium tracking-tight transition-[transform,opacity] duration-200 ${
+            className={`tv-card-label font-medium tracking-tight ${
               isFocused
-                ? "text-white opacity-100 translate-y-0.5 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"
+                ? `text-white opacity-100 ${
+                    isMinimalMotion ? "translate-y-0" : "translate-y-0.5"
+                  } ${reducedEffects ? "" : "drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"}`
                 : "text-white opacity-55 translate-y-0"
             }`}
           >

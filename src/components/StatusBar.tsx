@@ -1,14 +1,23 @@
 import React, { useEffect, useState } from "react";
-import { SystemStatus } from "../types";
+import { FocusZone, SystemStatus } from "../types";
 
 interface StatusBarProps {
   status: SystemStatus;
   gamepadConnected: boolean;
   showCompactClock: boolean;
   clock24h: boolean;
+  activeZone: FocusZone;
+  topbarIndex: number;
+  onOpenSearch: () => void;
+  onOpenCasaos?: () => void;
   onOpenStore: () => void;
   onOpenAdd: () => void;
   onOpenSettings: () => void;
+  onOpenControlCenter: () => void;
+  onFocusTopbarItem: (idx: number) => void;
+  showClock?: boolean;
+  showTopShelf?: boolean;
+  casaosOnline?: boolean;
 }
 
 function formatCompactTime(date: Date, use24h: boolean): string {
@@ -25,27 +34,68 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
     gamepadConnected,
     showCompactClock,
     clock24h,
+    activeZone,
+    topbarIndex,
+    onOpenSearch,
+    onOpenCasaos,
     onOpenStore,
     onOpenAdd,
     onOpenSettings,
+    onOpenControlCenter,
+    onFocusTopbarItem,
+    showClock,
+    showTopShelf,
+    casaosOnline,
   }) => {
     const [now, setNow] = useState<Date>(() => new Date());
+    const [viewportWidth, setViewportWidth] = useState<number>(() =>
+      typeof window !== "undefined" ? window.innerWidth : 1280
+    );
 
     useEffect(() => {
-      if (!showCompactClock) return;
+      const onResize = () => setViewportWidth(window.innerWidth);
+      window.addEventListener("resize", onResize);
+      return () => window.removeEventListener("resize", onResize);
+    }, []);
+
+    const effectiveCompactClock =
+      showClock === undefined
+        ? showCompactClock
+        : showClock &&
+          (showCompactClock || showTopShelf === false || viewportWidth < 1024);
+
+    useEffect(() => {
+      if (!effectiveCompactClock) return;
+      setNow(new Date());
       const timer = window.setInterval(() => setNow(new Date()), 15000);
       return () => window.clearInterval(timer);
-    }, [showCompactClock]);
+    }, [effectiveCompactClock]);
+
+    const isCasaosOnline = casaosOnline ?? status.casaos_online;
+
+    const isFocused = (idx: number) =>
+      activeZone === "topbar" && topbarIndex === idx;
+
+    const pillClass = (idx: number) =>
+      `liquid-glass-pill tv-pill-btn inline-flex items-center gap-1.5 px-3 lg:px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 ${
+        isFocused(idx)
+          ? "tv-pill-focused tv-active-light"
+          : "text-white/95 hover:text-white"
+      }`;
 
     return (
-      <header className="relative z-20 flex items-center justify-between px-10 lg:px-14 pt-6 pb-1">
-        {/* Left: Apple tvOS Liquid Glass Control Pill */}
-        <div className="flex items-center gap-2.5 flex-wrap">
+      <header className="relative z-20 flex items-start sm:items-center justify-between gap-3 px-6 sm:px-8 lg:px-14 pt-5 pb-1">
+        {/* Left: Apple tvOS Status Capsule + 6 Interactive Navigation Pills (py-3 -my-2 px-3 -mx-3 prevents focus glow clipping) */}
+        <div
+          role="toolbar"
+          aria-label="Barra di stato e azioni"
+          className="flex items-center flex-wrap gap-2 lg:gap-2.5 min-w-0 py-3 -my-2 px-3 -mx-3"
+        >
           <div
-            className="liquid-glass-pill inline-flex items-center gap-3 px-4 py-1.5 rounded-full text-xs text-white/90"
+            className="liquid-glass-pill inline-flex items-center gap-2.5 lg:gap-3 px-3.5 lg:px-4 py-1.5 rounded-full text-xs text-white/90 whitespace-nowrap shrink-0"
             title={`Configurazione: ${status.config_path}`}
           >
-            <span className="font-display font-semibold tracking-[0.16em] uppercase text-white/95">
+            <span className="font-display font-semibold tracking-[0.16em] uppercase text-white">
               HomeTV
             </span>
 
@@ -55,7 +105,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
               <span
                 className={`w-2 h-2 rounded-full ${
                   status.network_online
-                    ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
+                    ? "bg-emerald-400"
                     : "bg-rose-400"
                 }`}
               />
@@ -67,20 +117,108 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
             <span className="inline-flex items-center gap-1.5">
               <span
                 className={`w-2 h-2 rounded-full ${
-                  status.casaos_online
-                    ? "bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]"
-                    : "bg-amber-300/80"
+                  isCasaosOnline ? "bg-sky-400" : "bg-amber-300/85"
                 }`}
               />
-              <span className="text-white/85">CasaOS</span>
+              <span className="text-white/85">
+                {isCasaosOnline ? "Server OK" : "Server Offline"}
+              </span>
             </span>
           </div>
 
+          {/* 0: Cerca / App Switcher */}
           <button
             type="button"
-            onClick={onOpenStore}
+            data-topbar-index={0}
+            aria-label="Cerca e App Switcher"
+            title="Cerca app e recenti (/ o Pad X)"
+            onFocus={() => onFocusTopbarItem(0)}
+            onClick={() => {
+              onFocusTopbarItem(0);
+              onOpenSearch();
+            }}
+            className={pillClass(0)}
+          >
+            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5">
+              <circle
+                cx="7"
+                cy="7"
+                r="4.5"
+                stroke="currentColor"
+                strokeWidth="1.6"
+              />
+              <path
+                d="M10.5 10.5L13.5 13.5"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span>Cerca</span>
+          </button>
+
+          {/* 1: CasaOS Server Manager */}
+          <button
+            type="button"
+            data-topbar-index={1}
+            aria-label="CasaOS"
+            title="Gestione server CasaOS (H)"
+            onFocus={() => onFocusTopbarItem(1)}
+            onClick={() => {
+              onFocusTopbarItem(1);
+              onOpenCasaos?.();
+            }}
+            className={pillClass(1)}
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                isCasaosOnline
+                  ? isFocused(1)
+                    ? "bg-sky-600"
+                    : "bg-sky-400"
+                  : isFocused(1)
+                    ? "bg-amber-600"
+                    : "bg-amber-300"
+              }`}
+              aria-hidden="true"
+            />
+            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5">
+              <rect
+                x="2.25"
+                y="2.75"
+                width="11.5"
+                height="4.25"
+                rx="1.25"
+                stroke="currentColor"
+                strokeWidth="1.45"
+              />
+              <rect
+                x="2.25"
+                y="9"
+                width="11.5"
+                height="4.25"
+                rx="1.25"
+                stroke="currentColor"
+                strokeWidth="1.45"
+              />
+              <circle cx="4.75" cy="4.85" r="0.75" fill="currentColor" />
+              <circle cx="4.75" cy="11.15" r="0.75" fill="currentColor" />
+            </svg>
+            <span>CasaOS</span>
+          </button>
+
+          {/* 2: Store */}
+          <button
+            type="button"
+            data-topbar-index={2}
+            aria-label="Store"
             title="Apri Catalogo & Store App"
-            className="liquid-glass-pill tv-pill-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white cursor-pointer"
+            onFocus={() => onFocusTopbarItem(2)}
+            onClick={() => {
+              onFocusTopbarItem(2);
+              onOpenStore();
+            }}
+            className={pillClass(2)}
           >
             <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5">
               <path
@@ -99,11 +237,18 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
             <span>Store</span>
           </button>
 
+          {/* 3: Aggiungi */}
           <button
             type="button"
-            onClick={onOpenAdd}
+            data-topbar-index={3}
+            aria-label="Aggiungi"
             title="Aggiungi nuova app (A o +)"
-            className="liquid-glass-pill tv-pill-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white cursor-pointer"
+            onFocus={() => onFocusTopbarItem(3)}
+            onClick={() => {
+              onFocusTopbarItem(3);
+              onOpenAdd();
+            }}
+            className={pillClass(3)}
           >
             <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5">
               <path
@@ -116,12 +261,18 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
             <span>Aggiungi</span>
           </button>
 
+          {/* 4: Impostazioni */}
           <button
             type="button"
-            onClick={onOpenSettings}
-            title="Impostazioni HomeTV (S)"
+            data-topbar-index={4}
             aria-label="Impostazioni"
-            className="liquid-glass-pill tv-pill-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white cursor-pointer"
+            title="Impostazioni HomeTV (S)"
+            onFocus={() => onFocusTopbarItem(4)}
+            onClick={() => {
+              onFocusTopbarItem(4);
+              onOpenSettings();
+            }}
+            className={pillClass(4)}
           >
             <svg viewBox="0 0 20 20" fill="none" className="w-3.5 h-3.5">
               <circle
@@ -138,24 +289,52 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
                 strokeLinecap="round"
               />
             </svg>
-            <span>Impostazioni</span>
+            <span className="hidden sm:inline">Impostazioni</span>
+          </button>
+
+          {/* 5: Centro di Controllo */}
+          <button
+            type="button"
+            data-topbar-index={5}
+            aria-label="Centro di Controllo"
+            title="Centro di Controllo (C o Pad Start)"
+            onFocus={() => onFocusTopbarItem(5)}
+            onClick={() => {
+              onFocusTopbarItem(5);
+              onOpenControlCenter();
+            }}
+            className={pillClass(5)}
+          >
+            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5">
+              <path
+                d="M2.5 5H13.5M2.5 11H13.5"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <circle cx="5.5" cy="5" r="1.6" fill="currentColor" />
+              <circle cx="10.5" cy="11" r="1.6" fill="currentColor" />
+            </svg>
+            <span className="hidden xl:inline">Centro di Controllo</span>
+            <span className="xl:hidden">Controllo</span>
           </button>
 
           {gamepadConnected && (
-            <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium text-emerald-100">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-              Controller Xbox
+            <span className="liquid-glass-pill hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium text-emerald-100 whitespace-nowrap shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span className="hidden lg:inline">Controller Xbox</span>
+              <span className="lg:hidden">Pad</span>
             </span>
           )}
         </div>
 
-        {/* Right: compact clock only when user chooses compact clock mode */}
-        {showCompactClock ? (
-          <time className="liquid-glass-pill px-4 py-1.5 rounded-full text-sm font-semibold tabular-nums text-white">
+        {/* Right: compact clock when clock_style === 'compact' OR !show_top_shelf OR viewportWidth < 1024 */}
+        {effectiveCompactClock ? (
+          <time className="liquid-glass-pill px-3.5 lg:px-4 py-1.5 rounded-full text-sm font-semibold tabular-nums text-white whitespace-nowrap shrink-0">
             {formatCompactTime(now, clock24h)}
           </time>
         ) : (
-          <div aria-hidden="true" />
+          <div aria-hidden="true" className="shrink-0" />
         )}
       </header>
     );

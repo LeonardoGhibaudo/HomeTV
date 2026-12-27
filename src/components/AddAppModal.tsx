@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../hooks/useFocusTrap";
 import {
   discoverDesktopApps,
   getAppCatalog,
@@ -25,6 +26,7 @@ import { AppIcon, BUILTIN_ICONS } from "./AppIcon";
 interface AddAppModalProps {
   isOpen: boolean;
   initialTab?: AddModalTab;
+  initialSearchQuery?: string;
   existingApps?: AppEntry[];
   onClose: () => void;
   onSubmitManual: (app: NewAppInput) => Promise<void>;
@@ -54,6 +56,7 @@ type StoreCategory = (typeof STORE_CATEGORIES)[number];
 export const AddAppModal: React.FC<AddAppModalProps> = ({
   isOpen,
   initialTab = "store",
+  initialSearchQuery,
   existingApps = [],
   onClose,
   onSubmitManual,
@@ -135,9 +138,10 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setActiveTab(initialTab);
+    setStoreQuery(initialSearchQuery ?? "");
     setError(null);
     setStatusMessage(null);
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialTab, initialSearchQuery]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -152,41 +156,8 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
     }
   }, [isOpen, activeTab, loadStoreData, loadDesktopData]);
 
-  // Trap Tab / Shift+Tab keyboard focus inside the modal while open
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleModalTab = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
-      const panel = modalPanelRef.current;
-      if (!panel) return;
-      const focusables = Array.from(
-        panel.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
-        )
-      ).filter((el) => el.getClientRects().length > 0);
-      if (focusables.length === 0) {
-        e.preventDefault();
-        panel.focus();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement as HTMLElement | null;
-      const inside = activeEl ? panel.contains(activeEl) : false;
-
-      if (e.shiftKey) {
-        if (!inside || activeEl === first || activeEl === panel) {
-          e.preventDefault();
-          last.focus();
-        }
-      } else if (!inside || activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", handleModalTab);
-    return () => window.removeEventListener("keydown", handleModalTab);
-  }, [isOpen]);
+  // Shared focus trap + focus restoration on close
+  useFocusTrap(isOpen, modalPanelRef);
 
   const filteredCatalog = useMemo(() => {
     const q = storeQuery.trim().toLowerCase();
@@ -243,6 +214,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
   if (!isOpen) return null;
 
   const handleInstallCatalog = async (item: CatalogItem) => {
+    if (item.already_in_launcher || busyCatalogId === item.id) return;
     setBusyCatalogId(item.id);
     setError(null);
     setStatusMessage(null);
@@ -272,6 +244,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
 
   const handleSystemSearch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (sysSearching) return;
     const trimmed = sysQuery.trim();
     if (trimmed.length < 2) {
       setError("Inserisci almeno 2 caratteri per cercare pacchetti di sistema.");
@@ -296,6 +269,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
   };
 
   const handleInstallSystem = async (pkg: SystemSearchResult) => {
+    if (busySystemId === pkg.id) return;
     setBusySystemId(pkg.id);
     setError(null);
     setStatusMessage(null);
@@ -317,6 +291,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
   };
 
   const handleImportDesktop = async (app: DesktopAppEntry) => {
+    if (app.already_added || busyDesktopId === app.desktop_id) return;
     setBusyDesktopId(app.desktop_id);
     setError(null);
     setStatusMessage(null);
@@ -358,6 +333,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
 
   const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingManual) return;
     if (!name.trim()) {
       setError("Inserisci un nome per l'app.");
       return;
@@ -407,7 +383,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
       <div
         ref={modalPanelRef}
         tabIndex={-1}
-        className="liquid-glass-modal contain-surface animate-modal-panel w-full max-w-4xl rounded-[28px] p-6 sm:p-7 text-white max-h-[90vh] flex flex-col outline-none"
+        className="liquid-glass-modal animate-modal-in w-full max-w-4xl rounded-[28px] p-6 sm:p-7 text-white max-h-[90vh] flex flex-col outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -425,6 +401,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
           </div>
           <button
             type="button"
+            data-nav-item
             onClick={onClose}
             aria-label="Chiudi"
             className="tv-pill-btn w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer shrink-0"
@@ -459,6 +436,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                 key={tab.id}
                 role="tab"
                 type="button"
+                data-nav-item
                 aria-selected={active}
                 onClick={() => {
                   setError(null);
@@ -495,8 +473,12 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
           </div>
         )}
 
-        {/* Tab Body */}
-        <div className="flex-1 overflow-y-auto tv-scroll pr-1 space-y-5">
+        {/* Tab Body with .tv-scrollport-pad */}
+        <div className="flex-1 overflow-y-auto tv-scroll tv-scrollport-pad px-2.5 -mx-2.5 py-1.5">
+          <div
+            key={activeTab}
+            className="animate-tab-in space-y-5"
+          >
           {activeTab === "store" && (
             <>
               {/* Installer Capabilities Notice */}
@@ -519,6 +501,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                 <div className="flex flex-col sm:flex-row gap-2.5">
                   <input
                     ref={storeSearchRef}
+                    data-nav-item
                     type="text"
                     value={storeQuery}
                     onChange={(e) => setStoreQuery(e.target.value)}
@@ -527,6 +510,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                   />
                   <button
                     type="button"
+                    data-nav-item
                     onClick={() => void loadStoreData()}
                     className="tv-pill-btn px-4 py-2.5 rounded-xl bg-white/10 border border-white/15 text-xs font-medium text-white hover:bg-white/15 cursor-pointer shrink-0"
                   >
@@ -541,6 +525,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                       <button
                         key={cat}
                         type="button"
+                        data-nav-item
                         onClick={() => setStoreCategory(cat)}
                         className={`tv-pill-btn px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer border ${
                           selected
@@ -618,6 +603,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                           <div className="flex items-center gap-2 pt-1">
                             <input
                               type="text"
+                              data-nav-item
                               aria-label={`URL per ${item.name}`}
                               value={urlValue}
                               onChange={(e) =>
@@ -630,9 +616,19 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                             />
                             <button
                               type="button"
-                              disabled={item.already_in_launcher || isBusy}
-                              onClick={() => void handleInstallCatalog(item)}
-                              className={`tv-pill-btn px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50 ${
+                              data-nav-item
+                              aria-disabled={item.already_in_launcher || isBusy}
+                              aria-busy={isBusy}
+                              onClick={() => {
+                                if (!item.already_in_launcher && !isBusy) {
+                                  void handleInstallCatalog(item);
+                                }
+                              }}
+                              className={`tv-pill-btn px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer ${
+                                item.already_in_launcher || isBusy
+                                  ? "opacity-50"
+                                  : ""
+                              } ${
                                 item.already_in_launcher
                                   ? "bg-white/12 text-white/75"
                                   : "tv-active-light"
@@ -652,9 +648,19 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                             </span>
                             <button
                               type="button"
-                              disabled={item.already_in_launcher || isBusy}
-                              onClick={() => void handleInstallCatalog(item)}
-                              className={`tv-pill-btn px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50 ${
+                              data-nav-item
+                              aria-disabled={item.already_in_launcher || isBusy}
+                              aria-busy={isBusy}
+                              onClick={() => {
+                                if (!item.already_in_launcher && !isBusy) {
+                                  void handleInstallCatalog(item);
+                                }
+                              }}
+                              className={`tv-pill-btn px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer ${
+                                item.already_in_launcher || isBusy
+                                  ? "opacity-50"
+                                  : ""
+                              } ${
                                 item.already_in_launcher
                                   ? "bg-white/12 text-white/75"
                                   : "tv-active-light"
@@ -695,6 +701,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                 >
                   <input
                     type="text"
+                    data-nav-item
                     value={sysQuery}
                     onChange={(e) => setSysQuery(e.target.value)}
                     placeholder="Es. celluloid, kodi, moonlight, lutris..."
@@ -702,20 +709,31 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                   />
                   <select
                     aria-label="Backend ricerca pacchetti"
+                    data-nav-item
                     value={sysBackend}
                     onChange={(e) =>
                       setSysBackend(e.target.value as SearchBackend)
                     }
-                    className="rounded-xl bg-black/55 border border-white/15 px-3 py-2 text-xs text-white focus:outline-none focus:border-white/60"
+                    className="rounded-xl bg-[#0e1322] border border-white/15 px-3 py-2 text-xs text-white focus:outline-none focus:border-white/60"
                   >
-                    <option value="auto">Auto</option>
-                    <option value="flatpak">Flatpak</option>
-                    <option value="system">Sistema</option>
+                    <option value="auto" className="bg-[#0e1322] text-white">
+                      Auto
+                    </option>
+                    <option value="flatpak" className="bg-[#0e1322] text-white">
+                      Flatpak
+                    </option>
+                    <option value="system" className="bg-[#0e1322] text-white">
+                      Sistema
+                    </option>
                   </select>
                   <button
                     type="submit"
-                    disabled={sysSearching}
-                    className="tv-pill-btn tv-active-light px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0"
+                    data-nav-item
+                    aria-disabled={sysSearching}
+                    aria-busy={sysSearching}
+                    className={`tv-pill-btn tv-active-light px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0 ${
+                      sysSearching ? "opacity-50" : ""
+                    }`}
                   >
                     {sysSearching ? "Ricerca..." : "Cerca"}
                   </button>
@@ -751,9 +769,15 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                           </div>
                           <button
                             type="button"
-                            disabled={busy}
-                            onClick={() => void handleInstallSystem(pkg)}
-                            className="tv-pill-btn tv-active-light px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+                            data-nav-item
+                            aria-disabled={busy}
+                            aria-busy={busy}
+                            onClick={() => {
+                              if (!busy) void handleInstallSystem(pkg);
+                            }}
+                            className={`tv-pill-btn tv-active-light px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer ${
+                              busy ? "opacity-50" : ""
+                            }`}
                           >
                             {busy ? "Installo..." : "Installa"}
                           </button>
@@ -771,6 +795,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <input
                   ref={desktopSearchRef}
+                  data-nav-item
                   type="text"
                   value={desktopFilter}
                   onChange={(e) => setDesktopFilter(e.target.value)}
@@ -782,6 +807,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                   <label className="inline-flex items-center gap-2 text-xs text-white/75 cursor-pointer">
                     <input
                       type="checkbox"
+                      data-nav-item
                       checked={showTerminalApps}
                       onChange={(e) => setShowTerminalApps(e.target.checked)}
                       className="rounded border-white/30 bg-black/40"
@@ -791,6 +817,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
 
                   <button
                     type="button"
+                    data-nav-item
                     onClick={() => void loadDesktopData()}
                     className="tv-pill-btn px-3.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs font-medium text-white hover:bg-white/15 cursor-pointer"
                   >
@@ -852,9 +879,17 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
 
                         <button
                           type="button"
-                          disabled={app.already_added || busy}
-                          onClick={() => void handleImportDesktop(app)}
-                          className={`tv-pill-btn px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50 ${
+                          data-nav-item
+                          aria-disabled={app.already_added || busy}
+                          aria-busy={busy}
+                          onClick={() => {
+                            if (!app.already_added && !busy) {
+                              void handleImportDesktop(app);
+                            }
+                          }}
+                          className={`tv-pill-btn px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer ${
+                            app.already_added || busy ? "opacity-50" : ""
+                          } ${
                             app.already_added
                               ? "bg-white/12 text-white/75"
                               : "tv-active-light"
@@ -880,6 +915,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
               <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-black/35 border border-white/10">
                 <button
                   type="button"
+                  data-nav-item
                   onClick={() => setType("kiosk_url")}
                   className={`tv-pill-btn py-2 rounded-lg text-sm font-semibold cursor-pointer ${
                     type === "kiosk_url"
@@ -891,6 +927,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                 </button>
                 <button
                   type="button"
+                  data-nav-item
                   onClick={() => setType("command")}
                   className={`tv-pill-btn py-2 rounded-lg text-sm font-semibold cursor-pointer ${
                     type === "command"
@@ -909,6 +946,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                   </span>
                   <input
                     ref={nameInputRef}
+                    data-nav-item
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -926,6 +964,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                       : "Comando / Eseguibile *"}
                   </span>
                   <input
+                    data-nav-item
                     type="text"
                     value={target}
                     onChange={(e) => setTarget(e.target.value)}
@@ -944,6 +983,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                   Descrizione breve (opzionale)
                 </span>
                 <input
+                  data-nav-item
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
@@ -960,6 +1000,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                     </span>
                     <button
                       type="button"
+                      data-nav-item
                       onClick={() => setUserAgent(SMART_TV_USER_AGENT)}
                       className="text-[11px] font-medium text-sky-300 hover:text-sky-200 cursor-pointer"
                     >
@@ -967,6 +1008,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                     </button>
                   </div>
                   <input
+                    data-nav-item
                     type="text"
                     value={userAgent}
                     onChange={(e) => setUserAgent(e.target.value)}
@@ -988,6 +1030,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                       <button
                         key={item.key}
                         type="button"
+                        data-nav-item
                         onClick={() => {
                           setIcon(item.key);
                           setCustomIcon("");
@@ -1007,6 +1050,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                   })}
                 </div>
                 <input
+                  data-nav-item
                   type="text"
                   value={customIcon}
                   onChange={(e) => setCustomIcon(e.target.value)}
@@ -1025,6 +1069,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                     <button
                       key={swatch}
                       type="button"
+                      data-nav-item
                       aria-label={`Colore ${swatch}`}
                       onClick={() => setAccent(swatch)}
                       style={{ backgroundColor: swatch }}
@@ -1041,6 +1086,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
+                  data-nav-item
                   onClick={onClose}
                   className="tv-pill-btn px-4 py-2 rounded-full text-sm font-medium text-white/80 hover:text-white bg-white/8 hover:bg-white/15 cursor-pointer"
                 >
@@ -1048,14 +1094,19 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={submittingManual}
-                  className="tv-pill-btn tv-active-light px-5 py-2 rounded-full text-sm font-semibold disabled:opacity-50 cursor-pointer"
+                  data-nav-item
+                  aria-disabled={submittingManual}
+                  aria-busy={submittingManual}
+                  className={`tv-pill-btn tv-active-light px-5 py-2 rounded-full text-sm font-semibold cursor-pointer ${
+                    submittingManual ? "opacity-50" : ""
+                  }`}
                 >
                   {submittingManual ? "Salvataggio..." : "Salva App"}
                 </button>
               </div>
             </form>
           )}
+          </div>
         </div>
       </div>
     </div>
