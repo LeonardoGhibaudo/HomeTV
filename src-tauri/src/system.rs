@@ -1,12 +1,13 @@
 use crate::launcher::{find_kiosk_browser, BrowserBinary};
 use crate::settings::{format_host_port, normalize_casaos_host, resolve_settings_path};
 use crate::telemetry::{CpuSample, NetSample, SystemInsightsCache, INSIGHTS_CACHE_TTL};
+use crate::updater::{UpdateCache, UPDATE_CACHE_TTL};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::env;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const STATUS_CACHE_TTL: Duration = Duration::from_secs(4);
@@ -122,6 +123,7 @@ pub struct AppState {
     pub net_sample: Mutex<Option<NetSample>>,
     pub capabilities_cache: OnceLock<InstallerCapabilities>,
     pub browser_cache: OnceLock<Option<BrowserBinary>>,
+    pub update_cache: Arc<UpdateCache>,
 }
 
 impl AppState {
@@ -140,6 +142,7 @@ impl AppState {
             net_sample: Mutex::new(None),
             capabilities_cache: OnceLock::new(),
             browser_cache: OnceLock::new(),
+            update_cache: Arc::new(UpdateCache::new(UPDATE_CACHE_TTL)),
         }
     }
 

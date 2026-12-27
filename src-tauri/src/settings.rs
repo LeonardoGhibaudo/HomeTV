@@ -190,6 +190,8 @@ pub struct AppSettings {
     pub app_order: Vec<String>,
     #[serde(default = "default_empty_vec")]
     pub hidden_app_ids: Vec<String>,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -253,6 +255,7 @@ impl Default for AppSettings {
             grid_density: default_grid_density(),
             app_order: Vec::new(),
             hidden_app_ids: Vec::new(),
+            auto_check_updates: true,
         }
     }
 }

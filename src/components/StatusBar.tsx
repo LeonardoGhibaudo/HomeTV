@@ -18,6 +18,8 @@ interface StatusBarProps {
   showClock?: boolean;
   showTopShelf?: boolean;
   casaosOnline?: boolean;
+  updateVersion?: string | null;
+  onOpenUpdate?: () => void;
 }
 
 function formatCompactTime(date: Date, use24h: boolean): string {
@@ -46,6 +48,8 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
     showClock,
     showTopShelf,
     casaosOnline,
+    updateVersion,
+    onOpenUpdate,
   }) => {
     const [now, setNow] = useState<Date>(() => new Date());
     const [viewportWidth, setViewportWidth] = useState<number>(() =>
@@ -290,6 +294,12 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
               />
             </svg>
             <span className="hidden sm:inline">Impostazioni</span>
+            {updateVersion && (
+              <span
+                className="w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.95)]"
+                aria-hidden="true"
+              />
+            )}
           </button>
 
           {/* 5: Centro di Controllo */}
@@ -318,6 +328,18 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
             <span className="hidden xl:inline">Centro di Controllo</span>
             <span className="xl:hidden">Controllo</span>
           </button>
+
+          {updateVersion && onOpenUpdate && (
+            <button
+              type="button"
+              onClick={onOpenUpdate}
+              title={`Aggiornamento HomeTV v${updateVersion} disponibile`}
+              className="liquid-glass-pill tv-pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold text-sky-100 border-sky-300/40 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-300 shadow-[0_0_8px_rgba(125,211,252,0.95)]" />
+              <span>Aggiornamento v{updateVersion}</span>
+            </button>
+          )}
 
           {gamepadConnected && (
             <span className="liquid-glass-pill hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium text-emerald-100 whitespace-nowrap shrink-0">

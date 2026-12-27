@@ -6,6 +6,7 @@ mod launcher;
 mod settings;
 mod system;
 mod telemetry;
+mod updater;
 
 use apps::{
     add_app_to_path, delete_app_from_path, load_or_init_apps, resolve_apps_path,
@@ -34,8 +35,11 @@ use settings::{
 use std::sync::Arc;
 use std::time::Duration;
 use system::{probe_system_status_for_host, AppState, InstallerCapabilities, SystemStatus};
-use tauri::{Emitter, Manager, State, Window};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
 use telemetry::{collect_system_insights_for_host, SystemInsights};
+use updater::{
+    check_for_update_blocking, install_update_blocking, UpdateInfo, UpdateInstallResult,
+};
 
 #[tauri::command]
 async fn get_apps(state: State<'_, Arc<AppState>>) -> Result<Vec<AppEntry>, String> {
@@ -432,6 +436,45 @@ async fn import_desktop_app(
     .map_err(|e| format!("Errore importazione app desktop: {e}"))?
 }
 
+#[tauri::command]
+async fn check_for_update(
+    state: State<'_, Arc<AppState>>,
+    force: Option<bool>,
+) -> Result<UpdateInfo, String> {
+    let cache = Arc::clone(&state.update_cache);
+    let force = force.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || check_for_update_blocking(&cache, force))
+        .await
+        .map_err(|e| format!("Errore controllo aggiornamenti: {e}"))?
+}
+
+#[tauri::command]
+async fn install_update(
+    app: AppHandle,
+    window: Window,
+    state: State<'_, Arc<AppState>>,
+) -> Result<UpdateInstallResult, String> {
+    let cache = Arc::clone(&state.update_cache);
+    let win_for_events = window.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        install_update_blocking(&cache, move |progress| {
+            let _ = win_for_events.emit("hometv://update-progress", progress);
+        })
+    })
+    .await
+    .map_err(|e| format!("Errore installazione aggiornamento: {e}"))??;
+
+    // Exit cleanly shortly after returning so the detached restarter launches the new AppImage on DISPLAY=:0
+    if result.restarting {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(350));
+            app.exit(0);
+        });
+    }
+
+    Ok(result)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -479,7 +522,9 @@ pub fn run() {
             launch_casaos_ui,
             export_settings_backup,
             import_settings_backup,
-            run_system_diagnostics
+            run_system_diagnostics,
+            check_for_update,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeTV");

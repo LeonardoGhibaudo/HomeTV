@@ -39,7 +39,11 @@ Many home servers run on repurposed mini-PCs, old laptops, or quiet desktops plu
 - **4-Style Idle Screen Saver** (`L` or automatic on idle): Choose between **Aerial** (classic tvOS), **Dynamic** (crossfading rotating photographic aerials, GPU-composited iridescent Liquid Prism aurora ribbons, ambient floating bokeh motes, kinetic breathing clock, and floating telemetry/services dock), **Minimal** (OLED-friendly tranquil clock), and **Dashboard** (living-room server HUD with live CPU/temp/RAM/network & CasaOS services). Preserves OLED pixel-shift drift and zero idle telemetry polling when closed.
 
 ### Expanded Settings & Management Utilities (`settings.json`)
-- **5-Tab Settings Panel** (`S`): *Wallpaper*, *Appearance* (Liquid Glass tiers, animation intensity, reduced-effects mode for vintage GPUs, grid density & columns), *Screensaver* (4 styles, widgets, date/time format, idle minutes), *CasaOS* (host/port/HTTPS/credentials/token, live connection test, refresh intervals), and *Apps & System* (reorder or hide/unhide apps without deleting them, JSON settings/apps backup export & import with credential protection, and one-click system/CasaOS diagnostics).
+- **5-Tab Settings Panel** (`S`): *Wallpaper*, *Appearance* (Liquid Glass tiers, animation intensity, reduced-effects mode for vintage GPUs, grid density & columns), *Screensaver* (4 styles, widgets, date/time format, idle minutes), *CasaOS* (host/port/HTTPS/credentials/token, live connection test, refresh intervals), and *Apps & System* (**one-click GitHub Releases `.AppImage` self-updater**, reorder or hide/unhide apps without deleting them, JSON settings/apps backup export & import with credential protection, and one-click system/CasaOS diagnostics).
+
+### Lightweight Self-Updater (Linux `.AppImage`)
+- Checks GitHub Releases (`LeonardoGhibaudo/HomeTV`) once shortly after startup (configurable via `auto_check_updates`) and displays a discreet Apple TV-style update pill in the Status Bar and Settings when a newer release is available.
+- Streams the `.AppImage` directly to `<target>.new` via `curl` (~3 MB RAM footprint — never buffers the 80 MB binary in heap), verifies the Linux ELF header and exact byte size, sets `chmod +x` (`0755`), atomically replaces the active `.AppImage` (leaving `apps.json` and `settings.json` untouched), and cleanly restarts on the active `DISPLAY` (default `:0`).
 
 ### Liquid Glass & Low-RAM Performance Modes
 - **3 Liquid Glass Quality Tiers**: *Ultra Glass* (full blur & saturation), *Balanced* (lighter blur for older integrated GPUs), and *Performance* (zero `backdrop-filter` blur for maximum frame rate on vintage hardware).
@@ -116,6 +120,8 @@ See [`apps.example.json`](./apps.example.json) for a sample app list schema.
 ### Optional Environment Variables
 - `HOMETV_APPS_FILE`: Custom file path for `apps.json` (`settings.json` is stored alongside it).
 - `HOMETV_BROWSER`: Explicit browser binary or path for `kiosk_url` apps (e.g., `chromium`, `google-chrome`, `firefox`).
+- `HOMETV_APPIMAGE_PATH`: Explicit path to the `.AppImage` replaced by the self-updater (defaults to `$APPIMAGE`, `$HOME/launcher.AppImage`, or `/home/poro/launcher.AppImage`).
+- `HOMETV_UPDATE_REPO`: Override the `owner/repo` slug checked for GitHub Releases (defaults to `LeonardoGhibaudo/HomeTV`).
 
 ---
 

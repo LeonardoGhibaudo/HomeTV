@@ -24,6 +24,8 @@ import {
   ScreensaverStyle,
   StartupStyle,
   SystemDiagnostics,
+  UpdateInfo,
+  UpdateProgressEvent,
   WALLPAPER_PRESETS,
 } from "../types";
 import { AppIcon } from "./AppIcon";
@@ -40,9 +42,17 @@ interface SettingsModalProps {
   apps?: AppEntry[];
   onAppsRestored?: (apps: AppEntry[], settings: AppSettings) => void;
   onOpenCasaosScreen?: () => void;
+  initialTab?: SettingsTab;
+  updateInfo?: UpdateInfo | null;
+  updateChecking?: boolean;
+  updateInstalling?: boolean;
+  updateProgress?: UpdateProgressEvent | null;
+  updateError?: string | null;
+  onCheckForUpdate?: () => void;
+  onInstallUpdate?: () => void;
 }
 
-type SettingsTab =
+export type SettingsTab =
   | "wallpaper"
   | "appearance"
   | "screensaver"
@@ -264,8 +274,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   apps = [],
   onAppsRestored,
   onOpenCasaosScreen,
+  initialTab = "wallpaper",
+  updateInfo = null,
+  updateChecking = false,
+  updateInstalling = false,
+  updateProgress = null,
+  updateError = null,
+  onCheckForUpdate,
+  onInstallUpdate,
 }) => {
-  const [activeTab, setActiveTab] = useState<SettingsTab>("wallpaper");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [confirmUpdate, setConfirmUpdate] = useState(false);
   const [urlInput, setUrlInput] = useState(
     settings.custom_wallpaper_url?.startsWith("http")
       ? settings.custom_wallpaper_url
@@ -404,6 +423,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
+      setActiveTab(initialTab);
+      setConfirmUpdate(false);
       setUploadError(null);
       setCasaosAppliedMsg(null);
       setCasaosTestResult(null);
@@ -1829,6 +1850,182 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* TAB 5: APP & SISTEMA */}
             {activeTab === "system" && (
               <>
+                {/* 0. Apple tvOS Software Update (GitHub Releases AppImage Self-Updater) */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div>
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
+                        Aggiornamento Software
+                      </h3>
+                      <p className="text-[11px] text-white/50 mt-0.5">
+                        Aggiorna automaticamente HomeTV dalle GitHub Releases mantenendo intatti apps.json e settings.json
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-nav-item
+                      aria-disabled={updateChecking || updateInstalling}
+                      onClick={() => {
+                        if (updateChecking || updateInstalling) return;
+                        setConfirmUpdate(false);
+                        onCheckForUpdate?.();
+                      }}
+                      className={`tv-pill-btn liquid-glass-pill px-4 py-1.5 rounded-full text-xs font-semibold text-white cursor-pointer ${
+                        updateChecking || updateInstalling ? "opacity-55" : ""
+                      }`}
+                    >
+                      {updateChecking
+                        ? "Controllo in corso..."
+                        : "Controlla aggiornamenti"}
+                    </button>
+                  </div>
+
+                  <div className="rounded-2xl bg-white/[0.04] border border-white/12 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-semibold text-white">
+                          Versione attuale: v
+                          {updateInfo?.current_version || "0.2.1"}
+                        </span>
+                        {updateInfo && !updateInfo.update_available && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-100 text-[11px] font-medium">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                            Aggiornato
+                          </span>
+                        )}
+                        {updateInfo?.update_available && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-300/40 text-sky-100 text-[11px] font-semibold">
+                            <span className="w-1.5 h-1.5 rounded-full bg-sky-300" />
+                            Disponibile v{updateInfo.latest_version}
+                          </span>
+                        )}
+                      </div>
+
+                      {updateInfo?.target_path && (
+                        <span className="font-mono text-[11px] text-white/50 truncate max-w-[280px]">
+                          {updateInfo.target_path}
+                        </span>
+                      )}
+                    </div>
+
+                    {updateInfo?.update_available && (
+                      <div className="rounded-2xl bg-sky-500/10 border border-sky-300/25 p-3.5 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-semibold text-white">
+                              {updateInfo.release_name ||
+                                `HomeTV v${updateInfo.latest_version}`}
+                            </div>
+                            <div className="text-[11px] text-white/65 mt-0.5">
+                              {updateInfo.asset_name
+                                ? `${updateInfo.asset_name}${
+                                    updateInfo.asset_size_bytes > 0
+                                      ? ` · ${(updateInfo.asset_size_bytes / (1024 * 1024)).toFixed(1)} MB`
+                                      : ""
+                                  }`
+                                : "Release GitHub disponibile"}
+                            </div>
+                          </div>
+
+                          {!updateInstalling && updateInfo.can_self_update && (
+                            <div className="flex items-center gap-2">
+                              {!confirmUpdate ? (
+                                <button
+                                  type="button"
+                                  data-nav-item
+                                  onClick={() => setConfirmUpdate(true)}
+                                  className="tv-pill-btn tv-active-light px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
+                                >
+                                  Aggiorna e riavvia
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    data-nav-item
+                                    onClick={() => setConfirmUpdate(false)}
+                                    className="tv-pill-btn px-3 py-1.5 rounded-full bg-white/12 text-xs text-white/85 cursor-pointer"
+                                  >
+                                    Annulla
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-nav-item
+                                    onClick={() => {
+                                      setConfirmUpdate(false);
+                                      onInstallUpdate?.();
+                                    }}
+                                    className="tv-pill-btn tv-active-light px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                                  >
+                                    Conferma e riavvia
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {updateInfo.release_notes && (
+                          <p className="text-xs text-white/75 whitespace-pre-line line-clamp-4 leading-relaxed">
+                            {updateInfo.release_notes}
+                          </p>
+                        )}
+
+                        {!updateInfo.can_self_update &&
+                          updateInfo.self_update_note && (
+                            <p className="text-[11px] text-amber-200/90">
+                              {updateInfo.self_update_note}
+                            </p>
+                          )}
+                      </div>
+                    )}
+
+                    {(updateInstalling || updateProgress) && (
+                      <div
+                        role="status"
+                        className="rounded-xl bg-black/40 border border-white/15 p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-white/90 font-medium">
+                            {updateProgress?.message ||
+                              "Aggiornamento in corso..."}
+                          </span>
+                          <span className="font-mono text-sky-200 tabular-nums">
+                            {updateProgress?.percent ?? 0}%
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-white/12 overflow-hidden">
+                          <div
+                            className="h-full w-full rounded-full bg-gradient-to-r from-sky-400 via-cyan-300 to-indigo-300 origin-left transition-transform duration-300 will-change-transform"
+                            style={{
+                              transform: `scaleX(${Math.max(
+                                0.03,
+                                (updateProgress?.percent ?? 0) / 100
+                              )})`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {updateError && (
+                      <div
+                        role="status"
+                        className="text-xs text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-xl px-3.5 py-2"
+                      >
+                        {updateError}
+                      </div>
+                    )}
+
+                    <ToggleRow
+                      label="Controlla aggiornamenti all'avvio"
+                      description="Verifica in modo leggero su GitHub Releases senza occupare RAM in background"
+                      checked={settings.auto_check_updates}
+                      onToggle={(v) => update({ auto_check_updates: v })}
+                    />
+                  </div>
+                </div>
+
                 {/* 1. App Reordering & Visibility */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-3 flex-wrap">

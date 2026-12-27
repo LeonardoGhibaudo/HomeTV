@@ -7,7 +7,7 @@ import { ControlCenter } from "./components/ControlCenter";
 import { DepthBackdrop } from "./components/DepthBackdrop";
 import { LaunchTransition } from "./components/LaunchTransition";
 import { ScreenSaver } from "./components/ScreenSaver";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal, SettingsTab } from "./components/SettingsModal";
 import { StartupSplash } from "./components/StartupSplash";
 import { StatusBar } from "./components/StatusBar";
 import { TopShelf } from "./components/TopShelf";
@@ -17,6 +17,7 @@ import {
   addApp,
   applyAppOrderAndVisibility,
   casaosAppAction,
+  checkForUpdate,
   checkSystemStatus,
   deleteApp,
   getApps,
@@ -24,6 +25,7 @@ import {
   getRecentApps,
   getSettings,
   getSystemInsights,
+  installUpdate,
   isTauriRuntime,
   launchApp,
   launchCasaosUi,
@@ -48,6 +50,8 @@ import {
   RecentAppEntry,
   SystemInsights,
   SystemStatus,
+  UpdateInfo,
+  UpdateProgressEvent,
 } from "./types";
 
 function computeAutoColumns(width: number): number {
@@ -141,6 +145,14 @@ export const App: React.FC = () => {
   const [isControlCenterOpen, setIsControlCenterOpen] = useState(false);
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
   const [isScreenSaverOpen, setIsScreenSaverOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] =
+    useState<SettingsTab>("wallpaper");
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] =
+    useState<UpdateProgressEvent | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
 
   const [casaosOverview, setCasaosOverview] = useState<CasaOverview | null>(
     null
@@ -729,8 +741,117 @@ export const App: React.FC = () => {
     setIsCasaosOpen(false);
     setIsControlCenterOpen(false);
     setIsSwitcherOpen(false);
+    setSettingsInitialTab("wallpaper");
     setIsSettingsOpen(true);
   }, []);
+
+  const handleOpenUpdateSettings = useCallback(() => {
+    setIsAddModalOpen(false);
+    setIsCasaosOpen(false);
+    setIsControlCenterOpen(false);
+    setIsSwitcherOpen(false);
+    setSettingsInitialTab("system");
+    setIsSettingsOpen(true);
+  }, []);
+
+  const handleCheckForUpdate = useCallback(
+    async (force = true, notifyIfCurrent = false) => {
+      if (updateChecking || updateInstalling) return;
+      setUpdateChecking(true);
+      setUpdateError(null);
+      try {
+        const info = await checkForUpdate(force);
+        setUpdateInfo(info);
+        if (info.update_available) {
+          showToast(
+            `Aggiornamento HomeTV v${info.latest_version} disponibile nelle Impostazioni`
+          );
+        } else if (notifyIfCurrent) {
+          showToast(`HomeTV è già aggiornato (v${info.current_version})`);
+        }
+      } catch (err) {
+        const msg = String(err);
+        setUpdateError(msg);
+        if (notifyIfCurrent) {
+          showToast(msg, true);
+        }
+      } finally {
+        setUpdateChecking(false);
+      }
+    },
+    [updateChecking, updateInstalling, showToast]
+  );
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (updateInstalling) return;
+    setUpdateInstalling(true);
+    setUpdateError(null);
+    setUpdateProgress({
+      stage: "downloading",
+      downloaded_bytes: 0,
+      total_bytes: updateInfo?.asset_size_bytes ?? 0,
+      percent: 0,
+      message: "Avvio download aggiornamento...",
+    });
+    try {
+      const res = await installUpdate();
+      showToast(res.message);
+    } catch (err) {
+      const msg = String(err);
+      setUpdateError(msg);
+      setUpdateProgress(null);
+      setUpdateInstalling(false);
+      showToast(msg, true);
+    }
+  }, [updateInstalling, updateInfo?.asset_size_bytes, showToast]);
+
+  // Listen to Tauri updater progress events (zero overhead outside Tauri)
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    let active = true;
+    import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<UpdateProgressEvent>("hometv://update-progress", (ev) => {
+          if (!active) return;
+          setUpdateProgress(ev.payload);
+          if (ev.payload.stage === "error") {
+            setUpdateError(ev.payload.message);
+            setUpdateInstalling(false);
+          }
+        })
+      )
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  // Lightweight startup update check (delayed 4.5s off boot path + every 6h)
+  useEffect(() => {
+    if (!settings.auto_check_updates) return;
+    const startupTimer = window.setTimeout(() => {
+      void handleCheckForUpdate(false, false);
+    }, 4500);
+    const periodicTimer = window.setInterval(
+      () => {
+        void handleCheckForUpdate(false, false);
+      },
+      6 * 60 * 60 * 1000
+    );
+    return () => {
+      window.clearTimeout(startupTimer);
+      window.clearInterval(periodicTimer);
+    };
+  }, [settings.auto_check_updates]);
 
   const handleOpenCasaos = useCallback(() => {
     setIsAddModalOpen(false);
@@ -1146,6 +1267,10 @@ export const App: React.FC = () => {
           showTopShelf={settings.show_top_shelf}
           clock24h={settings.clock_24h}
           casaosOnline={status.casaos_online}
+          updateVersion={
+            updateInfo?.update_available ? updateInfo.latest_version : null
+          }
+          onOpenUpdate={handleOpenUpdateSettings}
           activeZone={focusZone}
           topbarIndex={topbarIndex}
           onOpenSearch={handleOpenSearch}
@@ -1312,9 +1437,17 @@ export const App: React.FC = () => {
 
           <SettingsModal
             isOpen={isSettingsOpen}
+            initialTab={settingsInitialTab}
             settings={settings}
             configPath={status.config_path}
             apps={apps}
+            updateInfo={updateInfo}
+            updateChecking={updateChecking}
+            updateInstalling={updateInstalling}
+            updateProgress={updateProgress}
+            updateError={updateError}
+            onCheckForUpdate={() => void handleCheckForUpdate(true, true)}
+            onInstallUpdate={() => void handleInstallUpdate()}
             onClose={() => setIsSettingsOpen(false)}
             onChange={(next) => void handleSettingsChange(next)}
             onAppsRestored={handleAppsRestored}

@@ -33,6 +33,8 @@ import {
   SystemInsights,
   SystemSearchResponse,
   SystemStatus,
+  UpdateInfo,
+  UpdateInstallResult,
 } from "../types";
 
 const STORAGE_KEY = "hometv_apps_fallback";
@@ -1010,6 +1012,10 @@ export function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
     ),
     app_order: dedupeStringArray(merged.app_order),
     hidden_app_ids: dedupeStringArray(merged.hidden_app_ids),
+    auto_check_updates: asBool(
+      merged.auto_check_updates,
+      DEFAULT_SETTINGS.auto_check_updates
+    ),
   };
 }
 
@@ -1985,4 +1991,59 @@ export function removeRecentApp(appId: string): RecentAppEntry[] {
   const next = getRecentApps().filter((entry) => entry.appId !== appId);
   writeRecentApps(next);
   return next;
+}
+
+export async function checkForUpdate(force = false): Promise<UpdateInfo> {
+  if (isTauriRuntime()) {
+    return invoke<UpdateInfo>("check_for_update", { force });
+  }
+  const currentVersion = "0.2.1";
+  const res = await fetch(
+    "https://api.github.com/repos/LeonardoGhibaudo/HomeTV/releases/latest",
+    {
+      headers: { Accept: "application/vnd.github+json" },
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Controllo GitHub fallito (HTTP ${res.status}).`);
+  }
+  const data = (await res.json()) as {
+    tag_name?: string;
+    name?: string;
+    body?: string;
+    html_url?: string;
+    published_at?: string;
+    assets?: { name: string; browser_download_url: string; size: number }[];
+  };
+  const latest = (data.tag_name || currentVersion).replace(/^v/i, "");
+  const asset = data.assets?.find((a) =>
+    a.name.toLowerCase().endsWith(".appimage")
+  );
+  return {
+    current_version: currentVersion,
+    latest_version: latest,
+    update_available: latest !== currentVersion,
+    release_name: data.name || data.tag_name || `v${latest}`,
+    release_notes: (data.body || "").slice(0, 2400),
+    release_url:
+      data.html_url ||
+      "https://github.com/LeonardoGhibaudo/HomeTV/releases/latest",
+    published_at: data.published_at,
+    asset_name: asset?.name,
+    download_url: asset?.browser_download_url,
+    asset_size_bytes: asset?.size ?? 0,
+    can_self_update: false,
+    target_path: "/home/poro/launcher.AppImage",
+    self_update_note:
+      "Anteprima browser: l'auto-aggiornamento .AppImage è attivo sull'host Linux.",
+  };
+}
+
+export async function installUpdate(): Promise<UpdateInstallResult> {
+  if (isTauriRuntime()) {
+    return invoke<UpdateInstallResult>("install_update");
+  }
+  throw new Error(
+    "Anteprima browser: esegui HomeTV come .AppImage su Linux per installare l'aggiornamento automaticamente."
+  );
 }

@@ -184,6 +184,7 @@ export interface AppSettings {
   status_poll_interval_secs: number;
   app_order: string[];
   hidden_app_ids: string[];
+  auto_check_updates: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -228,6 +229,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   status_poll_interval_secs: 20,
   app_order: [],
   hidden_app_ids: [],
+  auto_check_updates: true,
 };
 
 export interface WallpaperPresetMeta {
@@ -495,6 +497,37 @@ export interface SystemDiagnostics {
 export interface RecentAppEntry {
   appId: string;
   launchedAt: number;
+}
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_name: string;
+  release_notes: string;
+  release_url: string;
+  published_at?: string;
+  asset_name?: string;
+  download_url?: string;
+  asset_size_bytes: number;
+  can_self_update: boolean;
+  target_path?: string;
+  self_update_note?: string;
+}
+
+export interface UpdateProgressEvent {
+  stage: "downloading" | "verifying" | "replacing" | "restarting" | "error";
+  downloaded_bytes: number;
+  total_bytes: number;
+  percent: number;
+  message: string;
+}
+
+export interface UpdateInstallResult {
+  installed_version: string;
+  target_path: string;
+  restarting: boolean;
+  message: string;
 }
 
 export const SMART_TV_USER_AGENT =
