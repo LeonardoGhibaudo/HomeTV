@@ -254,7 +254,7 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
             {/* Unclipped outer luminous focus ring + glow */}
             <div className="tv-card-focus-ring" aria-hidden="true" />
 
-            {/* Sibling primary activation button */}
+            {/* Sibling primary activation button — Cinema Slate Solid Brand-Colored 16:9 Card */}
             <button
               type="button"
               aria-label={`Avvia ${app.name}`}
@@ -262,46 +262,45 @@ export const AppCard: React.FC<AppCardProps> = React.memo(
               onFocus={triggerFocus}
               onClick={triggerActivate}
               style={{
-                background: reducedEffects
-                  ? `linear-gradient(140deg, ${accent}2e 0%, rgba(18, 23, 38, 0.9) 62%, rgba(10, 13, 22, 0.96) 100%)`
-                  : `linear-gradient(140deg, ${accent}38 0%, rgba(18, 23, 38, 0.58) 54%, rgba(10, 13, 22, 0.76) 100%)`,
+                background: `linear-gradient(145deg, ${accent} 0%, ${accent}cc 38%, #141822 100%)`,
               }}
               className="tv-card-surface relative w-full h-full overflow-hidden flex items-center justify-center cursor-pointer outline-none"
             >
-              {/* Specular liquid glass diagonal sheen */}
-              {!reducedEffects && (
-                <div
-                  className={`pointer-events-none absolute -inset-4 liquid-sheen tv-card-sheen-layer ${
-                    isFocused ? "opacity-100" : "opacity-45"
-                  }`}
-                  aria-hidden="true"
-                />
-              )}
+              {/* Subtle solid bottom scrim for crisp icon contrast */}
+              <div
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    "linear-gradient(180deg, rgba(11,13,18,0.06) 0%, rgba(11,13,18,0.34) 100%)",
+                }}
+                aria-hidden="true"
+              />
 
-              {/* Soft colored inner aura (suppressed in reducedEffects) */}
-              {!reducedEffects && (
-                <div
-                  className={`tv-ambient-bloom pointer-events-none absolute -top-10 -left-10 w-40 h-40 rounded-full transition-opacity duration-300 ${
-                    isFocused ? "opacity-45" : "opacity-20"
-                  }`}
-                  style={{
-                    background: `radial-gradient(circle, ${accent} 0%, transparent 72%)`,
-                  }}
-                  aria-hidden="true"
-                />
-              )}
-
-              {/* Center crisp artwork with depth parallax */}
+              {/* Center crisp brand icon inside clean badge */}
               <div className="relative z-10 flex items-center justify-center tv-card-icon-layer">
-                <AppIcon
-                  icon={app.icon}
-                  className={`tv-card-icon-svg text-white ${
-                    reducedEffects
-                      ? ""
-                      : "drop-shadow-[0_4px_12px_rgba(0,0,0,0.4)]"
-                  }`}
-                />
+                <div
+                  className="w-[4.25rem] h-[4.25rem] rounded-2xl flex items-center justify-center border border-white/20"
+                  style={{
+                    backgroundColor: "rgba(11, 13, 18, 0.34)",
+                  }}
+                >
+                  <AppIcon
+                    icon={app.icon}
+                    className="tv-card-icon-svg text-white"
+                  />
+                </div>
               </div>
+
+              {/* Minimal category pill bottom-left when focused */}
+              {app.category && (
+                <span
+                  className={`pointer-events-none absolute bottom-2.5 left-3 z-10 px-2 py-0.5 rounded-md bg-black/55 border border-white/15 text-[10px] font-semibold uppercase tracking-wider text-white/90 transition-opacity duration-150 ${
+                    isFocused ? "opacity-100" : "opacity-0"
+                  }`}
+                >
+                  {app.category}
+                </span>
+              )}
             </button>
 
             {/* Sibling remove button in top-right corner */}
@@ -356,6 +355,7 @@ interface AddAppCardProps {
   index?: number;
   isFocused: boolean;
   showLabel: boolean;
+  label?: string;
   animationsEnabled?: boolean;
   animationIntensity?: AnimationIntensity;
   reducedEffects?: boolean;
@@ -369,6 +369,7 @@ export const AddAppCard: React.FC<AddAppCardProps> = React.memo(
     index,
     isFocused,
     showLabel,
+    label = "Add App",
     animationsEnabled = true,
     animationIntensity = "full",
     reducedEffects = false,
@@ -451,22 +452,12 @@ export const AddAppCard: React.FC<AddAppCardProps> = React.memo(
             onFocus={triggerFocus}
             onClick={onActivate}
             style={{
-              background: reducedEffects
-                ? "linear-gradient(140deg, rgba(255, 255, 255, 0.12) 0%, rgba(16, 20, 32, 0.92) 100%)"
-                : "linear-gradient(140deg, rgba(255, 255, 255, 0.14) 0%, rgba(20, 24, 38, 0.48) 100%)",
+              background: "#151923",
             }}
-            className="tv-card-surface relative w-full h-full overflow-hidden border-dashed flex items-center justify-center cursor-pointer outline-none"
+            className="tv-card-surface relative w-full h-full overflow-hidden border-dashed border-white/20 flex items-center justify-center cursor-pointer outline-none"
           >
-            {!reducedEffects && (
-              <div
-                className={`pointer-events-none absolute inset-0 liquid-sheen transition-opacity duration-200 ${
-                  isFocused ? "opacity-90" : "opacity-35"
-                }`}
-                aria-hidden="true"
-              />
-            )}
             <div
-              className={`relative z-10 w-12 h-12 rounded-full bg-white/15 border border-white/30 flex items-center justify-center text-white transition-transform duration-200 ${
+              className={`relative z-10 w-12 h-12 rounded-2xl bg-[#1E2433] border border-white/20 flex items-center justify-center text-white transition-transform duration-150 ${
                 isFocused && !isMinimalMotion ? "scale-110" : "scale-100"
               }`}
             >
@@ -492,7 +483,7 @@ export const AddAppCard: React.FC<AddAppCardProps> = React.memo(
                 : "text-white opacity-55 translate-y-0"
             }`}
           >
-            Aggiungi App
+            {label}
           </span>
         )}
       </div>

@@ -63,12 +63,13 @@ pub fn default_presets() -> Vec<AppEntry> {
             id: "jellyfin".to_string(),
             name: "Jellyfin".to_string(),
             description: Some(
-                "La tua libreria locale di film, serie TV e musica senza limiti.".to_string(),
+                "La tua libreria locale di film, serie TV e musica in modalità TV 10-foot."
+                    .to_string(),
             ),
             icon: "jellyfin".to_string(),
             app_type: AppType::KioskUrl,
             target: "http://localhost:8096".to_string(),
-            user_agent: None,
+            user_agent: Some(SMART_TV_USER_AGENT.to_string()),
             accent: Some("#00A4DC".to_string()),
             category: Some("Media".to_string()),
             source: Some("preset".to_string()),

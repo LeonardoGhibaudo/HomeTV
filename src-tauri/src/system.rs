@@ -1,6 +1,7 @@
 use crate::jellyfin::{JellyfinShelfCache, JELLYFIN_CACHE_TTL};
 use crate::launcher::{find_kiosk_browser, BrowserBinary};
-use crate::overlay::RunningAppRegistry;
+use crate::media_pipeline::{MediaPipelineCache, MEDIA_PIPELINE_CACHE_TTL};
+use crate::overlay::{OverlayKind, OverlayShowEvent, RunningAppRegistry};
 use crate::remote::RemoteServerManager;
 use crate::settings::{format_host_port, normalize_casaos_host, resolve_settings_path};
 use crate::telemetry::{CpuSample, NetSample, SystemInsightsCache, INSIGHTS_CACHE_TTL};
@@ -133,7 +134,10 @@ pub struct AppState {
     pub running_apps: Arc<RunningAppRegistry>,
     pub allow_exit: AtomicBool,
     pub launcher_focused: Arc<AtomicBool>,
+    pub overlay_visible: Arc<AtomicBool>,
+    pub active_overlay_state: Mutex<OverlayShowEvent>,
     pub last_external_window: Mutex<Option<String>>,
+    pub media_pipeline_cache: Arc<MediaPipelineCache>,
 }
 
 impl AppState {
@@ -158,7 +162,17 @@ impl AppState {
             running_apps: Arc::new(RunningAppRegistry::new()),
             allow_exit: AtomicBool::new(false),
             launcher_focused: Arc::new(AtomicBool::new(false)),
+            overlay_visible: Arc::new(AtomicBool::new(false)),
+            active_overlay_state: Mutex::new(OverlayShowEvent {
+                kind: OverlayKind::ControlCenter,
+                audio: None,
+                toast_title: None,
+                toast_subtitle: None,
+                toast_kind: None,
+                ui_zoom: Some(100),
+            }),
             last_external_window: Mutex::new(None),
+            media_pipeline_cache: Arc::new(MediaPipelineCache::new(MEDIA_PIPELINE_CACHE_TTL)),
         }
     }
 

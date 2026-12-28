@@ -5,6 +5,7 @@ mod desktop;
 mod hardware;
 mod jellyfin;
 mod launcher;
+mod media_pipeline;
 mod overlay;
 mod remote;
 mod resilience;
@@ -40,11 +41,16 @@ use hardware::{
     PowerActionResult,
 };
 use jellyfin::{fetch_jellyfin_shelf_blocking, JellyfinShelfData};
-use launcher::launch_app_entry_tracked;
+use launcher::{launch_app_entry_tracked, prepare_entry_for_launch};
+use media_pipeline::{
+    auto_discover_media_services_blocking, fetch_media_pipeline_blocking,
+    transmission_action_blocking, MediaDiscoveryResult, MediaPipelineConfig, MediaPipelineSnapshot,
+};
 use overlay::{
     capture_active_external_window, close_running_app_blocking, compute_overlay_geometry,
-    focus_running_app_blocking, restore_external_window_focus, spawn_linux_global_gamepad_watcher,
-    spawn_local_control_server, GlobalActionEvent, OverlayKind, OverlayShowEvent, RunningAppEntry,
+    find_window_for_app_blocking, focus_running_app_blocking, list_live_running_apps,
+    restore_external_window_focus, spawn_linux_global_gamepad_watcher, spawn_local_control_server,
+    GlobalActionEvent, OverlayKind, OverlayShowEvent, RunningAppEntry,
 };
 use remote::{is_launcher_only_action, RemoteServerStatus};
 use resilience::{
@@ -116,21 +122,44 @@ async fn delete_app(state: State<'_, Arc<AppState>>, id: String) -> Result<Vec<A
 
 #[tauri::command]
 fn launch_app(
+    app: AppHandle,
     window: Window,
     state: State<'_, Arc<AppState>>,
     entry: AppEntry,
 ) -> Result<String, String> {
-    // Lower always-on-top so the newly launched or refocused app sits cleanly in front
+    // Lower always-on-top and hide any floating overlay so the target app sits cleanly in front
     let _ = window.set_always_on_top(false);
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.set_always_on_top(false);
+        let _ = ov.hide();
+    }
+    state.overlay_visible.store(false, Ordering::SeqCst);
 
-    if let Some(existing) = state
+    // Single-instance guard: check both tracked PID registry AND live X11 WM_CLASS window
+    // so we NEVER spawn duplicate Chromium/app instances on a 3 GB RAM server.
+    let existing_pid = state
         .running_apps
         .list()
         .into_iter()
         .find(|r| r.app_id == entry.id)
+        .map(|r| r.pid);
+
+    if let Some(wid) = find_window_for_app_blocking(Some(&entry.id), existing_pid, Some(&entry.name))
     {
-        return focus_running_app_blocking(existing.pid, Some(&entry.name));
+        if restore_external_window_focus(&wid) {
+            return Ok(format!("Ritorno a {} (già aperta)...", entry.name));
+        }
+    } else if let Some(pid) = existing_pid {
+        if let Ok(msg) = focus_running_app_blocking(pid, Some(&entry.id), Some(&entry.name)) {
+            return Ok(msg);
+        }
     }
+
+    let jellyfin_tv_mode = {
+        let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+        load_or_init_settings(&state.settings_path).jellyfin_tv_mode
+    };
+    let effective_entry = prepare_entry_for_launch(&entry, jellyfin_tv_mode);
 
     let app_id = entry.id.clone();
     let app_name = entry.name.clone();
@@ -139,23 +168,27 @@ fn launch_app(
     let registry = Arc::clone(&state.running_apps);
     let registry_on_exit = Arc::clone(&state.running_apps);
 
-    let (pid, msg) = launch_app_entry_tracked(&entry, state.kiosk_browser(), move |pid, elapsed| {
-        registry_on_exit.unregister(pid);
-        if elapsed >= Duration::from_millis(500) {
-            let _ = window.unminimize();
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
-        let _ = window.emit(
-            "hometv://app-exited",
-            serde_json::json!({
-                "appId": app_id,
-                "name": app_name,
-                "pid": pid,
-                "elapsedMs": elapsed.as_millis() as u64,
-            }),
-        );
-    })?;
+    let (pid, msg) = launch_app_entry_tracked(
+        &effective_entry,
+        state.kiosk_browser(),
+        move |pid, elapsed| {
+            registry_on_exit.unregister(pid);
+            if elapsed >= Duration::from_millis(500) {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            let _ = window.emit(
+                "hometv://app-exited",
+                serde_json::json!({
+                    "appId": app_id,
+                    "name": app_name,
+                    "pid": pid,
+                    "elapsedMs": elapsed.as_millis() as u64,
+                }),
+            );
+        },
+    )?;
 
     registry.register(pid, entry.id, entry.name, app_icon, app_accent);
     Ok(msg)
@@ -582,18 +615,30 @@ async fn perform_power_action(
 
 #[tauri::command]
 fn get_running_apps(state: State<'_, Arc<AppState>>) -> Vec<RunningAppEntry> {
-    state.running_apps.list()
+    let known = {
+        let _guard = state.apps_lock.lock().unwrap_or_else(|e| e.into_inner());
+        load_or_init_apps(&state.apps_path).unwrap_or_default()
+    };
+    list_live_running_apps(&state.running_apps, &known)
 }
 
 #[tauri::command]
 async fn focus_running_app(
+    app: AppHandle,
     window: Window,
+    state: State<'_, Arc<AppState>>,
     pid: u32,
+    app_id: Option<String>,
     app_name: Option<String>,
 ) -> Result<String, String> {
     let _ = window.set_always_on_top(false);
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.set_always_on_top(false);
+        let _ = ov.hide();
+    }
+    state.overlay_visible.store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
-        focus_running_app_blocking(pid, app_name.as_deref())
+        focus_running_app_blocking(pid, app_id.as_deref(), app_name.as_deref())
     })
     .await
     .map_err(|e| format!("Errore cambio finestra: {e}"))?
@@ -633,7 +678,11 @@ async fn lower_overlay_window(
                 .unwrap_or(false);
             if !restored {
                 if let Some(latest) = running.first() {
-                    let _ = focus_running_app_blocking(latest.pid, Some(&latest.name));
+                    let _ = focus_running_app_blocking(
+                        latest.pid,
+                        Some(&latest.app_id),
+                        Some(&latest.name),
+                    );
                 }
             }
         }
@@ -755,8 +804,111 @@ async fn media_control(action: String) -> Result<NowPlayingState, String> {
         .map_err(|e| format!("Errore controllo media: {e}"))?
 }
 
+fn media_config_from_settings(s: &AppSettings) -> MediaPipelineConfig {
+    MediaPipelineConfig {
+        transmission_enabled: s.transmission_enabled,
+        transmission_url: s.transmission_url.clone(),
+        transmission_username: s.transmission_username.clone(),
+        transmission_password: s.transmission_password.clone(),
+        seerr_enabled: s.seerr_enabled,
+        seerr_url: s.seerr_url.clone(),
+        seerr_api_key: s.seerr_api_key.clone(),
+    }
+}
+
+#[tauri::command]
+async fn get_media_pipeline(
+    state: State<'_, Arc<AppState>>,
+    force: Option<bool>,
+) -> Result<MediaPipelineSnapshot, String> {
+    let state = Arc::clone(&state);
+    let force = force.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg = {
+            let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let s = load_or_init_settings(&state.settings_path);
+            media_config_from_settings(&s)
+        };
+        fetch_media_pipeline_blocking(&state.media_pipeline_cache, &cfg, force)
+    })
+    .await
+    .map_err(|e| format!("Errore lettura Transmission/Seerr: {e}"))
+}
+
+#[tauri::command]
+async fn auto_discover_media_services(
+    state: State<'_, Arc<AppState>>,
+) -> Result<MediaDiscoveryResult, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = {
+            let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+            load_or_init_settings(&state.settings_path).casaos_host
+        };
+        auto_discover_media_services_blocking(&host)
+    })
+    .await
+    .map_err(|e| format!("Errore scansione servizi media: {e}"))
+}
+
+#[tauri::command]
+async fn transmission_action(
+    state: State<'_, Arc<AppState>>,
+    action: String,
+    torrent_id: Option<u64>,
+) -> Result<String, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg = {
+            let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let s = load_or_init_settings(&state.settings_path);
+            media_config_from_settings(&s)
+        };
+        transmission_action_blocking(&state.media_pipeline_cache, &cfg, &action, torrent_id)
+    })
+    .await
+    .map_err(|e| format!("Errore comando Transmission: {e}"))?
+}
+
+#[tauri::command]
+fn get_overlay_state(state: State<'_, Arc<AppState>>) -> OverlayShowEvent {
+    state
+        .active_overlay_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+#[tauri::command]
+fn show_global_toast(app: AppHandle, title: String, subtitle: String, kind: Option<String>) {
+    ensure_and_show_overlay_toast(&app, title, subtitle, kind);
+}
+
+fn ensure_and_show_overlay_toast(
+    handle: &AppHandle,
+    title: String,
+    subtitle: String,
+    kind: Option<String>,
+) {
+    let state = handle.state::<Arc<AppState>>();
+    let ui_zoom = {
+        let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+        load_or_init_settings(&state.settings_path).ui_zoom
+    };
+    let ev = OverlayShowEvent {
+        kind: OverlayKind::Toast,
+        audio: None,
+        toast_title: Some(title),
+        toast_subtitle: Some(subtitle),
+        toast_kind: kind,
+        ui_zoom: Some(ui_zoom),
+    };
+    ensure_and_show_overlay_event(handle, ev);
+}
+
 #[tauri::command]
 fn hide_overlay_window(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state.overlay_visible.store(false, Ordering::SeqCst);
     if let Some(ov) = app.get_webview_window("overlay") {
         let _ = ov.set_always_on_top(false);
         let _ = ov.hide();
@@ -777,7 +929,8 @@ fn hide_overlay_window(app: AppHandle, state: State<'_, Arc<AppState>>) -> Resul
 }
 
 #[tauri::command]
-fn show_main_home(app: AppHandle) -> Result<(), String> {
+fn show_main_home(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state.overlay_visible.store(false, Ordering::SeqCst);
     if let Some(ov) = app.get_webview_window("overlay") {
         let _ = ov.set_always_on_top(false);
         let _ = ov.hide();
@@ -805,13 +958,45 @@ fn ensure_and_show_overlay_window(
     audio: Option<AudioState>,
 ) {
     let state = handle.state::<Arc<AppState>>();
-    if let Some(ext_wid) = capture_active_external_window(std::process::id()) {
-        let mut guard = state
-            .last_external_window
+    let ui_zoom = {
+        let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+        load_or_init_settings(&state.settings_path).ui_zoom
+    };
+    let ev = OverlayShowEvent {
+        kind,
+        audio,
+        toast_title: None,
+        toast_subtitle: None,
+        toast_kind: None,
+        ui_zoom: Some(ui_zoom),
+    };
+    ensure_and_show_overlay_event(handle, ev);
+}
+
+fn ensure_and_show_overlay_event(handle: &AppHandle, ev: OverlayShowEvent) {
+    let kind = ev.kind;
+    let state = handle.state::<Arc<AppState>>();
+    if kind != OverlayKind::Toast && kind != OverlayKind::VolumeHud {
+        if let Some(ext_wid) = capture_active_external_window(std::process::id()) {
+            let mut guard = state
+                .last_external_window
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            *guard = Some(ext_wid);
+        }
+    }
+
+    {
+        let mut st_guard = state
+            .active_overlay_state
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        *guard = Some(ext_wid);
+        *st_guard = ev.clone();
     }
+    let interactive_overlay = !matches!(kind, OverlayKind::Toast | OverlayKind::VolumeHud);
+    state
+        .overlay_visible
+        .store(interactive_overlay, Ordering::SeqCst);
 
     let (screen_w, screen_h) = handle
         .get_webview_window("main")
@@ -854,10 +1039,10 @@ fn ensure_and_show_overlay_window(
     )));
     let _ = ov.set_always_on_top(true);
     let _ = ov.show();
-    if kind != OverlayKind::VolumeHud {
+    if interactive_overlay {
         let _ = ov.set_focus();
     }
-    let _ = ov.emit("hometv://overlay-show", OverlayShowEvent { kind, audio });
+    let _ = ov.emit("hometv://overlay-show", ev);
 }
 
 fn sync_remote_for_handle(
@@ -876,7 +1061,9 @@ fn sync_remote_for_handle(
         s.remote_pin.clone(),
         apps_path,
         move || {
-            if focus_state.launcher_focused.load(Ordering::SeqCst) {
+            if focus_state.launcher_focused.load(Ordering::SeqCst)
+                || focus_state.overlay_visible.load(Ordering::SeqCst)
+            {
                 return true;
             }
             let main_focused = focus_handle
@@ -890,12 +1077,49 @@ fn sync_remote_for_handle(
             main_focused || overlay_visible_or_focused
         },
         move |cmd| {
+            // Handle Transmission quick controls directly from Phone Remote without stealing focus
+            if matches!(
+                cmd.action.as_str(),
+                "transmission_pause_all"
+                    | "transmission_resume_all"
+                    | "transmission_toggle_alt_speed"
+            ) {
+                let tr_action = match cmd.action.as_str() {
+                    "transmission_pause_all" => "pause_all",
+                    "transmission_resume_all" => "resume_all",
+                    _ => "toggle_alt_speed",
+                };
+                let cfg = {
+                    let _guard = cmd_state
+                        .settings_lock
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    let s = load_or_init_settings(&cmd_state.settings_path);
+                    media_config_from_settings(&s)
+                };
+                if let Ok(msg) = transmission_action_blocking(
+                    &cmd_state.media_pipeline_cache,
+                    &cfg,
+                    tr_action,
+                    None,
+                ) {
+                    ensure_and_show_overlay_toast(
+                        &cmd_handle,
+                        "Transmission".to_string(),
+                        msg,
+                        Some("download_complete".to_string()),
+                    );
+                }
+                return;
+            }
+
             let main_focused = cmd_state.launcher_focused.load(Ordering::SeqCst);
             let overlay_win = cmd_handle.get_webview_window("overlay");
-            let overlay_active = overlay_win
-                .as_ref()
-                .map(|w| w.is_visible().unwrap_or(false))
-                .unwrap_or(false);
+            let overlay_active = cmd_state.overlay_visible.load(Ordering::SeqCst)
+                || overlay_win
+                    .as_ref()
+                    .map(|w| w.is_visible().unwrap_or(false))
+                    .unwrap_or(false);
 
             if !main_focused && cmd.action == "open_control_center" {
                 ensure_and_show_overlay_window(&cmd_handle, OverlayKind::ControlCenter, None);
@@ -914,6 +1138,7 @@ fn sync_remote_for_handle(
             }
             if let Some(win) = cmd_handle.get_webview_window("main") {
                 if is_launcher_only_action(&cmd.action) {
+                    cmd_state.overlay_visible.store(false, Ordering::SeqCst);
                     if let Some(ov) = cmd_handle.get_webview_window("overlay") {
                         let _ = ov.set_always_on_top(false);
                         let _ = ov.hide();
@@ -1044,6 +1269,53 @@ pub fn run() {
                 });
             }
 
+            // Lightweight 30s background Transmission/Seerr completion watcher firing global toasts over ALL apps
+            {
+                let handle = app.handle().clone();
+                let st = Arc::clone(&state);
+                let _ = std::thread::Builder::new()
+                    .name("hometv-media-notify".to_string())
+                    .stack_size(128 * 1024)
+                    .spawn(move || {
+                        std::thread::sleep(Duration::from_secs(12));
+                        loop {
+                            let (enabled, cfg) = {
+                                let _guard =
+                                    st.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+                                let s = load_or_init_settings(&st.settings_path);
+                                (
+                                    s.media_notifications_enabled
+                                        && (s.transmission_enabled || s.seerr_enabled),
+                                    media_config_from_settings(&s),
+                                )
+                            };
+                            if enabled {
+                                let snap = fetch_media_pipeline_blocking(
+                                    &st.media_pipeline_cache,
+                                    &cfg,
+                                    false,
+                                );
+                                let events = st.media_pipeline_cache.diff_notifications(&snap);
+                                for ev in events {
+                                    if st.launcher_focused.load(Ordering::SeqCst) {
+                                        if let Some(main) = handle.get_webview_window("main") {
+                                            let _ = main.emit("hometv://media-notification", &ev);
+                                        }
+                                    } else {
+                                        ensure_and_show_overlay_toast(
+                                            &handle,
+                                            ev.title,
+                                            ev.subtitle,
+                                            Some(ev.kind),
+                                        );
+                                    }
+                                }
+                            }
+                            std::thread::sleep(Duration::from_secs(30));
+                        }
+                    });
+            }
+
             if initial_settings.remote_enabled {
                 let _ = sync_remote_for_handle(app.handle(), &state, &initial_settings);
             }
@@ -1150,7 +1422,12 @@ pub fn run() {
             get_now_playing,
             media_control,
             hide_overlay_window,
-            show_main_home
+            show_main_home,
+            get_media_pipeline,
+            auto_discover_media_services,
+            transmission_action,
+            get_overlay_state,
+            show_global_toast
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeTV");

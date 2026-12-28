@@ -1,5 +1,6 @@
 import React from "react";
-import { AppEntry, JellyfinMediaItem, JellyfinShelfData } from "../types";
+import { t } from "../lib/i18n";
+import { AppEntry, JellyfinMediaItem, JellyfinShelfData, UiLanguage } from "../types";
 
 interface TopShelfProps {
   selectedApp: AppEntry | null;
@@ -9,7 +10,9 @@ interface TopShelfProps {
   animationsEnabled?: boolean;
   reducedEffects?: boolean;
   casaosOnline?: boolean;
+  language?: UiLanguage;
   jellyfinShelf?: JellyfinShelfData | null;
+  rightWidget?: React.ReactNode;
   onFocusZone?: () => void;
   onLaunchSelected: () => void;
   onLaunchJellyfinItem?: (item: JellyfinMediaItem) => void;
@@ -35,7 +38,9 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
     animationsEnabled = true,
     reducedEffects = false,
     casaosOnline,
+    language = "en",
     jellyfinShelf = null,
+    rightWidget = null,
     onFocusZone,
     onLaunchSelected,
     onLaunchJellyfinItem,
@@ -54,46 +59,41 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
       return (
         <section
           aria-label="Top Shelf"
-          className="relative z-20 flex flex-col justify-end items-start px-6 sm:px-8 lg:px-14 pt-3 pb-4 min-h-[10rem] lg:min-h-[12.5rem] shrink-0"
+          className="relative z-20 flex flex-col justify-end px-6 sm:px-8 lg:px-14 pt-3 pb-4 min-h-[10rem] lg:min-h-[12.5rem] shrink-0"
         >
-          <div key="add-tile-shelf" className={`max-w-xl ${entranceClass}`}>
-            <div className="liquid-glass-pill inline-flex items-center gap-2 px-3 py-1 rounded-full text-[0.6875rem] font-medium tracking-wider uppercase text-white/95 mb-2 lg:mb-2.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-300" />
-              <span>Catalogo &amp; Store</span>
-            </div>
-            <h1
-              className={`font-display text-2xl sm:text-3xl lg:text-[2.75rem] xl:text-[3rem] font-semibold tracking-[-0.03em] leading-[1.1] pb-0.5 text-white ${titleShadowClass}`}
-            >
-              Aggiungi App
-            </h1>
-            <p
-              className={`mt-1.5 lg:mt-2 text-xs sm:text-sm lg:text-base text-white/80 leading-relaxed line-clamp-2 ${descShadowClass}`}
-            >
-              Installa app Linux dallo Store, importa app{" "}
-              <code className="text-white/95 bg-white/15 px-1.5 py-0.5 rounded-md text-xs">
-                .desktop
-              </code>{" "}
-              o aggiungi una Web App in{" "}
-              <code className="text-white/95 bg-white/15 px-1.5 py-0.5 rounded-md text-xs">
-                apps.json
-              </code>
-              .
-            </p>
-            <div className="mt-3 lg:mt-4 flex flex-wrap items-center gap-3.5 py-1.5 -my-1.5 px-2 -mx-2">
-              <button
-                type="button"
-                onFocus={() => onFocusZone?.()}
-                onClick={onOpenAddModal}
-                className={`tv-pill-btn tv-active-light px-5 lg:px-6 py-2 lg:py-2.5 rounded-full font-semibold text-xs sm:text-sm tracking-tight cursor-pointer whitespace-nowrap shrink-0 ${
-                  reducedEffects ? "" : "shadow-[0_8px_22px_rgba(0,0,0,0.42)]"
-                } ${isZoneFocused ? "tv-pill-focused" : ""}`}
+          <div className="w-full flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div key="add-tile-shelf" className={`max-w-xl min-w-0 ${entranceClass}`}>
+              <div className="liquid-glass-pill inline-flex items-center gap-2 px-3 py-1 rounded-full text-[0.6875rem] font-medium tracking-wider uppercase text-white/95 mb-2 lg:mb-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-300" />
+                <span>{t(language, "catalogStore")}</span>
+              </div>
+              <h1
+                className={`font-display text-2xl sm:text-3xl lg:text-[2.75rem] xl:text-[3rem] font-semibold tracking-[-0.03em] leading-[1.1] pb-0.5 text-white ${titleShadowClass}`}
               >
-                Apri Store &amp; Aggiungi
-              </button>
-              <span className="text-xs text-white/70">
-                Premi Invio / Gamepad A
-              </span>
+                {t(language, "addApp")}
+              </h1>
+              <p
+                className={`mt-1.5 lg:mt-2 text-xs sm:text-sm lg:text-base text-white/80 leading-relaxed line-clamp-2 ${descShadowClass}`}
+              >
+                {t(language, "addAppDesc")}
+              </p>
+              <div className="mt-3 lg:mt-4 flex flex-wrap items-center gap-3.5 py-1.5 -my-1.5 px-2 -mx-2">
+                <button
+                  type="button"
+                  onFocus={() => onFocusZone?.()}
+                  onClick={onOpenAddModal}
+                  className={`tv-pill-btn tv-active-light px-5 lg:px-6 py-2 lg:py-2.5 rounded-full font-semibold text-xs sm:text-sm tracking-tight cursor-pointer whitespace-nowrap shrink-0 ${
+                    reducedEffects ? "" : "shadow-[0_8px_22px_rgba(0,0,0,0.42)]"
+                  } ${isZoneFocused ? "tv-pill-focused" : ""}`}
+                >
+                  {t(language, "openStoreAdd")}
+                </button>
+                <span className="text-xs text-white/70">
+                  {t(language, "pressEnterAdd")}
+                </span>
+              </div>
             </div>
+            {rightWidget}
           </div>
         </section>
       );
@@ -121,15 +121,16 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
     return (
       <section
         aria-label="Top Shelf"
-        className={`relative z-20 flex flex-col justify-end items-start px-6 sm:px-8 lg:px-14 pt-3 pb-4 shrink-0 ${
+        className={`relative z-20 flex flex-col justify-end px-6 sm:px-8 lg:px-14 pt-3 pb-4 shrink-0 ${
           jellyfinItems.length > 0
             ? "min-h-[13rem] lg:min-h-[16rem]"
             : "min-h-[10rem] lg:min-h-[12.5rem]"
         }`}
       >
+        <div className="w-full flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div
           key={selectedApp.id}
-          className={`max-w-2xl ${entranceClass}`}
+          className={`max-w-2xl min-w-0 ${entranceClass}`}
         >
           <div className="flex flex-wrap items-center gap-2 mb-2 lg:mb-2.5">
             <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[0.6875rem] font-medium tracking-wider uppercase text-white whitespace-nowrap shrink-0">
@@ -141,10 +142,10 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
                 }}
               />
               {isCasaosApp
-                ? "Home Server"
+                ? t(language, "homeServer")
                 : selectedApp.type === "kiosk_url"
-                  ? "Kiosk Web"
-                  : "App Nativa"}
+                  ? t(language, "kioskWeb")
+                  : t(language, "nativeApp")}
             </span>
 
             {selectedApp.category && (
@@ -199,7 +200,7 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
               <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
                 <path d="M6.3 3.7A1 1 0 0 0 5 4.6v10.8a1 1 0 0 0 1.5.86l9.2-5.4a1 1 0 0 0 0-1.72l-9.2-5.4a1 1 0 0 0-.2-.04Z" />
               </svg>
-              Avvia
+              {t(language, "launch")}
             </button>
 
             {isCasaosApp && onOpenCasaos && (
@@ -230,16 +231,18 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
                   <circle cx="4.75" cy="4.85" r="0.75" fill="currentColor" />
                   <circle cx="4.75" cy="11.15" r="0.75" fill="currentColor" />
                 </svg>
-                Gestisci Server
+                {t(language, "manageServer")}
               </button>
             )}
 
             <span className="text-xs text-white/70">
               {isCasaosApp && onOpenCasaos
-                ? "Invio: Apri Web UI · H: Gestisci Server · Canc: Rimuovi"
-                : "Invio / Gamepad A: Avvia · Canc: Rimuovi"}
+                ? t(language, "hintLaunchCasaos")
+                : t(language, "hintLaunchDefault")}
             </span>
           </div>
+        </div>
+        {rightWidget}
         </div>
 
         {/* Dynamic Apple TV Jellyfin Shelf */}
@@ -251,8 +254,8 @@ export const TopShelf: React.FC<TopShelfProps> = React.memo(
             <div className="flex items-center justify-between gap-2 mb-2">
               <span className="text-[0.625rem] font-semibold uppercase tracking-[0.2em] text-sky-200/90">
                 {jellyfinShelf && jellyfinShelf.resume_items.length > 0
-                  ? "Continua a guardare · Jellyfin"
-                  : "Aggiunti di recente · Jellyfin"}
+                  ? t(language, "continueWatchingJf")
+                  : t(language, "recentlyAddedJf")}
               </span>
             </div>
             <div className="flex items-stretch gap-3 overflow-x-auto tv-scroll pb-1.5 pr-4">

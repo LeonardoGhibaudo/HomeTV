@@ -1,4 +1,4 @@
-use crate::apps::{validate_app_url, AppEntry, AppType};
+use crate::apps::{validate_app_url, AppEntry, AppType, SMART_TV_USER_AGENT};
 use crate::system::find_in_path;
 use std::env;
 use std::path::{Path, PathBuf};
@@ -177,6 +177,9 @@ pub fn build_kiosk_browser_args_for_app(
                 "--disable-features=TranslateUI".to_string(),
                 "--no-pings".to_string(),
                 "--renderer-process-limit=2".to_string(),
+                "--process-per-site".to_string(),
+                "--js-flags=--max-old-space-size=384".to_string(),
+                "--disable-dev-shm-usage".to_string(),
             ];
             if let Some(id) = app_id.map(str::trim).filter(|s| !s.is_empty()) {
                 let sanitized = sanitize_profile_id(id);
@@ -319,6 +322,39 @@ where
     });
 
     Ok(pid)
+}
+
+/// Resolves Jellyfin TV Mode:
+/// 1) If `jellyfin-media-player` is installed on Linux, launches it natively in `--tv --fullscreen` mode.
+/// 2) Otherwise enforces Smart TV User-Agent so Jellyfin Web enters its native 10-foot TV UI (just like YouTube TV).
+pub fn prepare_entry_for_launch(entry: &AppEntry, jellyfin_tv_mode: bool) -> AppEntry {
+    if !jellyfin_tv_mode {
+        return entry.clone();
+    }
+    let is_jellyfin = entry.id.eq_ignore_ascii_case("jellyfin")
+        || entry.target.contains(":8096");
+    if !is_jellyfin || entry.app_type != AppType::KioskUrl {
+        return entry.clone();
+    }
+
+    if let Some(jmp_bin) = find_in_path("jellyfin-media-player") {
+        let mut native = entry.clone();
+        native.app_type = AppType::Command;
+        native.target = format!("{} --tv --fullscreen", jmp_bin.to_string_lossy());
+        return native;
+    }
+
+    let mut tv_web = entry.clone();
+    if tv_web
+        .user_agent
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty()
+    {
+        tv_web.user_agent = Some(SMART_TV_USER_AGENT.to_string());
+    }
+    tv_web
 }
 
 fn launch_app_entry_inner<F>(

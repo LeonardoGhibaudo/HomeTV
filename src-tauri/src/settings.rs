@@ -16,7 +16,7 @@ fn default_true() -> bool {
 }
 
 fn default_wallpaper_preset() -> String {
-    "tokyo".to_string()
+    "slate".to_string()
 }
 
 fn default_wallpaper_dim() -> u8 {
@@ -28,7 +28,7 @@ fn default_clock_style() -> String {
 }
 
 fn default_glass_quality() -> String {
-    "ultra".to_string()
+    "performance".to_string()
 }
 
 fn default_accent_mode() -> String {
@@ -44,7 +44,7 @@ fn default_grid_columns() -> String {
 }
 
 fn default_startup_style() -> String {
-    "gemini_tvos".to_string()
+    "minimal".to_string()
 }
 
 fn default_casaos_port() -> u16 {
@@ -60,7 +60,7 @@ fn default_telemetry_interval_secs() -> u16 {
 }
 
 fn default_status_poll_interval_secs() -> u16 {
-    20
+    30
 }
 
 fn default_false() -> bool {
@@ -76,7 +76,7 @@ fn default_casaos_host() -> String {
 }
 
 fn default_casaos_refresh_interval_secs() -> u16 {
-    15
+    30
 }
 
 fn default_screensaver_style() -> String {
@@ -88,7 +88,7 @@ fn default_screensaver_date_format() -> String {
 }
 
 fn default_animation_intensity() -> String {
-    "full".to_string()
+    "balanced".to_string()
 }
 
 fn default_grid_density() -> String {
@@ -112,11 +112,23 @@ fn default_ui_sounds_volume() -> u8 {
 }
 
 fn default_ram_watchdog_threshold() -> u8 {
-    85
+    80
 }
 
 fn default_ui_zoom() -> u16 {
     100
+}
+
+fn default_transmission_url() -> String {
+    "http://127.0.0.1:9091".to_string()
+}
+
+fn default_seerr_url() -> String {
+    "http://127.0.0.1:5055".to_string()
+}
+
+fn default_language() -> String {
+    "en".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -163,7 +175,7 @@ pub struct AppSettings {
 
     #[serde(default = "default_true")]
     pub animations_enabled: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub card_parallax_tilt: bool,
     #[serde(default = "default_true")]
     pub launch_transition: bool,
@@ -249,6 +261,34 @@ pub struct AppSettings {
     pub keep_alive_on_close: bool,
     #[serde(default = "default_true")]
     pub global_shortcuts_enabled: bool,
+
+    // v1.4 Media Pipeline (Transmission :9091 + Seerr :5055) & Jellyfin TV Mode
+    #[serde(default = "default_true")]
+    pub transmission_enabled: bool,
+    #[serde(default = "default_transmission_url")]
+    pub transmission_url: String,
+    #[serde(default = "default_empty_string")]
+    pub transmission_username: String,
+    #[serde(default = "default_empty_string")]
+    pub transmission_password: String,
+
+    #[serde(default = "default_true")]
+    pub seerr_enabled: bool,
+    #[serde(default = "default_seerr_url")]
+    pub seerr_url: String,
+    #[serde(default = "default_empty_string")]
+    pub seerr_api_key: String,
+
+    #[serde(default = "default_true")]
+    pub show_media_widget: bool,
+    #[serde(default = "default_true")]
+    pub screensaver_show_media: bool,
+    #[serde(default = "default_true")]
+    pub media_notifications_enabled: bool,
+    #[serde(default = "default_true")]
+    pub jellyfin_tv_mode: bool,
+    #[serde(default = "default_language")]
+    pub language: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -328,6 +368,18 @@ impl Default for AppSettings {
             ui_zoom: default_ui_zoom(),
             keep_alive_on_close: true,
             global_shortcuts_enabled: true,
+            transmission_enabled: true,
+            transmission_url: default_transmission_url(),
+            transmission_username: String::new(),
+            transmission_password: String::new(),
+            seerr_enabled: true,
+            seerr_url: default_seerr_url(),
+            seerr_api_key: String::new(),
+            show_media_widget: true,
+            screensaver_show_media: true,
+            media_notifications_enabled: true,
+            jellyfin_tv_mode: true,
+            language: default_language(),
         }
     }
 }
@@ -474,6 +526,17 @@ pub fn sanitize_settings(mut settings: AppSettings) -> Result<AppSettings, Strin
     settings.ram_watchdog_threshold = settings.ram_watchdog_threshold.clamp(60, 95);
     settings.ui_zoom = settings.ui_zoom.clamp(75, 150);
 
+    settings.transmission_url = crate::media_pipeline::normalize_service_url(
+        &settings.transmission_url,
+        "http://127.0.0.1:9091",
+    );
+    settings.transmission_username = settings.transmission_username.trim().to_string();
+    settings.seerr_url = crate::media_pipeline::normalize_service_url(
+        &settings.seerr_url,
+        "http://127.0.0.1:5055",
+    );
+    settings.seerr_api_key = settings.seerr_api_key.trim().to_string();
+
     if !matches!(
         settings.screensaver_style.as_str(),
         "aerial" | "dynamic" | "minimal" | "dashboard"
@@ -507,7 +570,13 @@ pub fn sanitize_settings(mut settings: AppSettings) -> Result<AppSettings, Strin
 
     if !matches!(
         settings.wallpaper_preset.as_str(),
-        "tokyo" | "kyoto-neon" | "fuji-aurora" | "midnight-ocean" | "obsidian-prism" | "custom"
+        "slate"
+            | "tokyo"
+            | "kyoto-neon"
+            | "fuji-aurora"
+            | "midnight-ocean"
+            | "obsidian-prism"
+            | "custom"
     ) {
         settings.wallpaper_preset = default_wallpaper_preset();
     }
@@ -555,6 +624,10 @@ pub fn sanitize_settings(mut settings: AppSettings) -> Result<AppSettings, Strin
             }
             settings.custom_wallpaper_url = Some(trimmed);
         }
+    }
+
+    if !matches!(settings.language.as_str(), "en" | "it") {
+        settings.language = default_language();
     }
 
     Ok(settings)
@@ -610,6 +683,8 @@ pub fn build_settings_backup_json(
         export_settings.casaos_token.clear();
         export_settings.jellyfin_api_key.clear();
         export_settings.remote_pin.clear();
+        export_settings.transmission_password.clear();
+        export_settings.seerr_api_key.clear();
     }
 
     let exported_at_ms = SystemTime::now()
@@ -736,7 +811,7 @@ mod tests {
         let loaded = load_or_init_settings(&path);
         assert!(!loaded.clock_24h);
         assert_eq!(loaded.grid_columns, "5");
-        assert_eq!(loaded.wallpaper_preset, "tokyo");
+        assert_eq!(loaded.wallpaper_preset, "slate");
         assert!(loaded.startup_animation);
         let _ = fs::remove_file(&path);
     }
@@ -768,14 +843,14 @@ mod tests {
         assert_eq!(sanitized.wallpaper_preset, "kyoto-neon");
         assert_eq!(sanitized.casaos_port, 8088);
         assert!(sanitized.animations_enabled);
-        assert!(sanitized.card_parallax_tilt);
+        assert!(!sanitized.card_parallax_tilt);
         assert!(sanitized.launch_transition);
         assert!(sanitized.screensaver_enabled);
         assert_eq!(sanitized.screensaver_idle_minutes, 5);
         assert!(sanitized.screensaver_show_insights);
         assert!(sanitized.screensaver_show_services);
         assert_eq!(sanitized.telemetry_interval_secs, 5);
-        assert_eq!(sanitized.status_poll_interval_secs, 20);
+        assert_eq!(sanitized.status_poll_interval_secs, 30);
     }
 
     #[test]
@@ -811,11 +886,11 @@ mod tests {
         assert_eq!(clean.casaos_username, "");
         assert_eq!(clean.casaos_password, "");
         assert_eq!(clean.casaos_token, "");
-        assert_eq!(clean.casaos_refresh_interval_secs, 15);
+        assert_eq!(clean.casaos_refresh_interval_secs, 30);
         assert_eq!(clean.screensaver_style, "aerial");
         assert!(clean.screensaver_show_clock);
         assert_eq!(clean.screensaver_date_format, "long");
-        assert_eq!(clean.animation_intensity, "full");
+        assert_eq!(clean.animation_intensity, "balanced");
         assert!(!clean.reduced_effects);
         assert_eq!(clean.grid_density, "comfortable");
         assert!(clean.app_order.is_empty());
@@ -879,7 +954,7 @@ mod tests {
         assert_eq!(clean.casaos_refresh_interval_secs, 5);
         assert_eq!(clean.screensaver_style, "aerial");
         assert_eq!(clean.screensaver_date_format, "long");
-        assert_eq!(clean.animation_intensity, "full");
+        assert_eq!(clean.animation_intensity, "balanced");
         assert_eq!(clean.grid_density, "comfortable");
         assert_eq!(clean.app_order, vec!["casaos", "jellyfin"]);
         assert_eq!(clean.hidden_app_ids, vec!["youtube-tv"]);
@@ -982,7 +1057,7 @@ mod tests {
         assert!(clean_legacy.ui_sounds_enabled);
         assert_eq!(clean_legacy.ui_sounds_volume, 45);
         assert!(clean_legacy.ram_watchdog_enabled);
-        assert_eq!(clean_legacy.ram_watchdog_threshold, 85);
+        assert_eq!(clean_legacy.ram_watchdog_threshold, 80);
 
         // Fresh default has onboarding_completed = false
         assert!(!AppSettings::default().onboarding_completed);

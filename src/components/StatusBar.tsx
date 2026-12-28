@@ -1,18 +1,20 @@
 import React, { useEffect, useState } from "react";
-import { FocusZone, SystemStatus } from "../types";
+import { t } from "../lib/i18n";
+import { FocusZone, SystemStatus, UiLanguage } from "../types";
 
 interface StatusBarProps {
   status: SystemStatus;
   gamepadConnected: boolean;
   showCompactClock: boolean;
   clock24h: boolean;
+  language?: UiLanguage;
   activeZone: FocusZone;
   topbarIndex: number;
   effectiveCssWidth?: number;
   onOpenSearch: () => void;
   onOpenCasaos?: () => void;
   onOpenStore: () => void;
-  onOpenAdd: () => void;
+  onOpenAdd?: () => void;
   onOpenSettings: () => void;
   onOpenControlCenter: () => void;
   onFocusTopbarItem: (idx: number) => void;
@@ -23,12 +25,33 @@ interface StatusBarProps {
   onOpenUpdate?: () => void;
 }
 
-function formatCompactTime(date: Date, use24h: boolean): string {
-  return date.toLocaleTimeString(use24h ? "it-IT" : "en-US", {
+function splitCompactTime(
+  date: Date,
+  use24h: boolean
+): { hours: string; minutes: string; period?: string } {
+  const raw = date.toLocaleTimeString(use24h ? "it-IT" : "en-US", {
     hour: "2-digit",
     minute: "2-digit",
     hour12: !use24h,
   });
+  const [hm, period] = raw.split(" ");
+  const [hours = "00", minutes = "00"] = hm.split(":");
+  return { hours, minutes, period };
+}
+
+function formatModularDate(date: Date, lang: UiLanguage): string {
+  return date.toLocaleDateString(lang === "it" ? "it-IT" : "en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function greetingKeyForHour(hour: number) {
+  if (hour >= 5 && hour < 12) return "goodMorning" as const;
+  if (hour >= 12 && hour < 18) return "goodAfternoon" as const;
+  if (hour >= 18 && hour < 22) return "goodEvening" as const;
+  return "goodNight" as const;
 }
 
 export const StatusBar: React.FC<StatusBarProps> = React.memo(
@@ -37,13 +60,13 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
     gamepadConnected,
     showCompactClock,
     clock24h,
+    language = "en",
     activeZone,
     topbarIndex,
     effectiveCssWidth,
     onOpenSearch,
     onOpenCasaos,
     onOpenStore,
-    onOpenAdd,
     onOpenSettings,
     onOpenControlCenter,
     onFocusTopbarItem,
@@ -54,6 +77,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
     onOpenUpdate,
   }) => {
     const [now, setNow] = useState<Date>(() => new Date());
+    const [pulseIdx, setPulseIdx] = useState(0);
     const cssWidth =
       effectiveCssWidth ??
       (typeof window !== "undefined" ? window.innerWidth : 1280);
@@ -68,7 +92,14 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
       if (!effectiveCompactClock) return;
       setNow(new Date());
       const timer = window.setInterval(() => setNow(new Date()), 15000);
-      return () => window.clearInterval(timer);
+      const rot = window.setInterval(
+        () => setPulseIdx((p) => (p + 1) % 3),
+        10000
+      );
+      return () => {
+        window.clearInterval(timer);
+        window.clearInterval(rot);
+      };
     }, [effectiveCompactClock]);
 
     const isCasaosOnline = casaosOnline ?? status.casaos_online;
@@ -103,28 +134,21 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
 
             <span className="w-px h-3.5 bg-white/20" aria-hidden="true" />
 
-            <span className="inline-flex items-center gap-1.5">
+            <span
+              className="inline-flex items-center gap-1.5"
+              title={status.network_online ? "Rete online" : "Rete offline"}
+            >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  status.network_online
-                    ? "bg-emerald-400"
-                    : "bg-rose-400"
+                  status.network_online ? "bg-emerald-400" : "bg-rose-400"
                 }`}
               />
-              <span className="text-white/85">Rete</span>
-            </span>
-
-            <span className="w-px h-3.5 bg-white/20" aria-hidden="true" />
-
-            <span className="inline-flex items-center gap-1.5">
               <span
                 className={`w-2 h-2 rounded-full ${
                   isCasaosOnline ? "bg-sky-400" : "bg-amber-300/85"
                 }`}
+                title={isCasaosOnline ? "CasaOS online" : "CasaOS offline"}
               />
-              <span className="text-white/85">
-                {isCasaosOnline ? "Server OK" : "Server Offline"}
-              </span>
             </span>
           </div>
 
@@ -156,7 +180,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
                 strokeLinecap="round"
               />
             </svg>
-            <span>Cerca</span>
+            <span>{t(language, "search")}</span>
           </button>
 
           {/* 1: CasaOS Server Manager */}
@@ -209,12 +233,12 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
             <span>CasaOS</span>
           </button>
 
-          {/* 2: Store */}
+          {/* 2: Store & Aggiungi */}
           <button
             type="button"
             data-topbar-index={2}
             aria-label="Store"
-            title="Apri Catalogo & Store App"
+            title="Apri Store & Aggiungi App (A o +)"
             onFocus={() => onFocusTopbarItem(2)}
             onClick={() => {
               onFocusTopbarItem(2);
@@ -236,45 +260,21 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
                 strokeLinecap="round"
               />
             </svg>
-            <span>Store</span>
+            <span>{t(language, "appStore")}</span>
           </button>
 
-          {/* 3: Aggiungi */}
+          {/* 3: Impostazioni */}
           <button
             type="button"
             data-topbar-index={3}
-            aria-label="Aggiungi"
-            title="Aggiungi nuova app (A o +)"
+            aria-label="Impostazioni"
+            title="Impostazioni HomeTV (S)"
             onFocus={() => onFocusTopbarItem(3)}
             onClick={() => {
               onFocusTopbarItem(3);
-              onOpenAdd();
-            }}
-            className={pillClass(3)}
-          >
-            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5">
-              <path
-                d="M8 3.25V12.75M3.25 8H12.75"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-              />
-            </svg>
-            <span>Aggiungi</span>
-          </button>
-
-          {/* 4: Impostazioni */}
-          <button
-            type="button"
-            data-topbar-index={4}
-            aria-label="Impostazioni"
-            title="Impostazioni HomeTV (S)"
-            onFocus={() => onFocusTopbarItem(4)}
-            onClick={() => {
-              onFocusTopbarItem(4);
               onOpenSettings();
             }}
-            className={pillClass(4)}
+            className={pillClass(3)}
           >
             <svg viewBox="0 0 20 20" fill="none" className="w-3.5 h-3.5">
               <circle
@@ -291,7 +291,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
                 strokeLinecap="round"
               />
             </svg>
-            <span className="hidden sm:inline">Impostazioni</span>
+            <span className="hidden sm:inline">{t(language, "settings")}</span>
             {updateVersion && (
               <span
                 className="w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.95)]"
@@ -300,18 +300,18 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
             )}
           </button>
 
-          {/* 5: Centro di Controllo */}
+          {/* 4: Centro di Controllo */}
           <button
             type="button"
-            data-topbar-index={5}
+            data-topbar-index={4}
             aria-label="Centro di Controllo"
             title="Centro di Controllo (C o Pad Start)"
-            onFocus={() => onFocusTopbarItem(5)}
+            onFocus={() => onFocusTopbarItem(4)}
             onClick={() => {
-              onFocusTopbarItem(5);
+              onFocusTopbarItem(4);
               onOpenControlCenter();
             }}
-            className={pillClass(5)}
+            className={pillClass(4)}
           >
             <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5">
               <path
@@ -323,9 +323,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
               <circle cx="5.5" cy="5" r="1.6" fill="currentColor" />
               <circle cx="10.5" cy="11" r="1.6" fill="currentColor" />
             </svg>
-            <span>
-              {cssWidth >= 1440 ? "Centro di Controllo" : "Controllo"}
-            </span>
+            <span>{t(language, "control")}</span>
           </button>
 
           {updateVersion && onOpenUpdate && (
@@ -366,15 +364,43 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
                 <circle cx="13.4" cy="9.4" r="0.8" fill="currentColor" />
                 <circle cx="14.9" cy="10.7" r="0.8" fill="currentColor" />
               </svg>
-              <span>{cssWidth >= 1440 ? "Controller Xbox" : "Pad"}</span>
+              <span>
+                {cssWidth >= 1440
+                  ? t(language, "xboxPad")
+                  : t(language, "pad")}
+              </span>
             </span>
           )}
         </div>
 
-        {/* Right: compact clock when clock_style === 'compact' OR !show_top_shelf OR cssWidth < 1024 */}
+        {/* Right: Modular Dynamic Clock + Rotating Ambient Status Pill */}
         {effectiveCompactClock ? (
-          <time className="liquid-glass-pill px-3 lg:px-3.5 py-1.5 rounded-full text-sm font-semibold tabular-nums text-white whitespace-nowrap shrink-0">
-            {formatCompactTime(now, clock24h)}
+          <time className="liquid-glass-pill inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full whitespace-nowrap shrink-0">
+            {cssWidth >= 1200 && (
+              <>
+                <span className="text-[11px] font-medium text-white/65">
+                  {pulseIdx === 0
+                    ? t(language, greetingKeyForHour(now.getHours()))
+                    : pulseIdx === 1
+                      ? isCasaosOnline
+                        ? t(language, "serverOnline")
+                        : t(language, "serverOffline")
+                      : t(language, "ramMode")}
+                </span>
+                <span className="w-px h-3 bg-white/15" aria-hidden="true" />
+              </>
+            )}
+            <span className="text-[11px] font-medium uppercase tracking-wider text-white/60">
+              {formatModularDate(now, language)}
+            </span>
+            <span className="font-display text-sm font-bold tabular-nums text-white tracking-tight">
+              {splitCompactTime(now, clock24h).hours}
+              <span className="animate-dynamic-colon mx-[1px]">:</span>
+              {splitCompactTime(now, clock24h).minutes}
+              {splitCompactTime(now, clock24h).period
+                ? ` ${splitCompactTime(now, clock24h).period}`
+                : ""}
+            </span>
           </time>
         ) : (
           <div aria-hidden="true" className="shrink-0" />

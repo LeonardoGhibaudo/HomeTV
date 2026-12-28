@@ -6,7 +6,9 @@ import {
   getAudioState,
   getDisplayState,
   getNowPlaying,
+  getOverlayState,
   getRunningApps,
+  getSettings,
   hideOverlayWindow,
   isTauriRuntime,
   launchApp,
@@ -134,7 +136,12 @@ function moveOverlayNav(root: HTMLElement | null, dir: OverlayDir): void {
 function initialModeFromQuery(): OverlayKind {
   if (typeof window === "undefined") return "control_center";
   const m = new URLSearchParams(window.location.search).get("mode");
-  if (m === "switcher" || m === "volume_hud" || m === "control_center") {
+  if (
+    m === "switcher" ||
+    m === "volume_hud" ||
+    m === "control_center" ||
+    m === "toast"
+  ) {
     return m;
   }
   return "control_center";
@@ -149,8 +156,21 @@ export const OverlayApp: React.FC = () => {
   const [apps, setApps] = useState<AppEntry[]>([]);
   const [pendingPower, setPendingPower] = useState<PowerAction | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [uiZoom, setUiZoom] = useState<number>(100);
+  const [toastTitle, setToastTitle] = useState<string>("HomeTV");
+  const [toastBody, setToastBody] = useState<string>("");
+  const [toastAccent, setToastAccent] = useState<string>("#38BDF8");
   const hideTimerRef = useRef<number | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+
+  // Apply persistent UI zoom to overlay root rem scale so overlay matches main window
+  useEffect(() => {
+    const clamped = Math.min(150, Math.max(75, uiZoom || 100));
+    document.documentElement.style.fontSize = `${(clamped / 100) * 16}px`;
+    return () => {
+      document.documentElement.style.fontSize = "";
+    };
+  }, [uiZoom]);
 
   // Transparent root so ARGB compositors (picom) show live YouTube/Jellyfin behind rounded corners
   useEffect(() => {
@@ -165,6 +185,7 @@ export const OverlayApp: React.FC = () => {
   }, []);
 
   const refreshData = useCallback((targetMode: OverlayKind) => {
+    if (targetMode === "toast") return;
     void getAudioState().then(setAudio).catch(() => {});
     if (targetMode === "control_center") {
       void getDisplayState().then(setDisplay).catch(() => {});
@@ -180,16 +201,51 @@ export const OverlayApp: React.FC = () => {
     refreshData(mode);
   }, [mode, refreshData]);
 
-  // Auto-hide Volume HUD after 2.6s of inactivity
-  const scheduleVolumeAutoHide = useCallback(() => {
+  // Auto-hide Volume HUD (2.6s) or Toast (4.5s) of inactivity
+  const scheduleAutoHide = useCallback((delayMs: number) => {
     if (hideTimerRef.current !== null) {
       window.clearTimeout(hideTimerRef.current);
     }
     hideTimerRef.current = window.setTimeout(() => {
       hideTimerRef.current = null;
       void hideOverlayWindow();
-    }, 2600);
+    }, delayMs);
   }, []);
+
+  const scheduleVolumeAutoHide = useCallback(() => {
+    scheduleAutoHide(2600);
+  }, [scheduleAutoHide]);
+
+  // Hydrate initial zoom and active overlay state on mount (prevents first-open race)
+  useEffect(() => {
+    void getSettings()
+      .then((s) => {
+        if (s.ui_zoom) setUiZoom(s.ui_zoom);
+      })
+      .catch(() => {});
+
+    if (!isTauriRuntime()) return;
+    void getOverlayState()
+      .then((state) => {
+        if (!state) return;
+        setMode(state.kind);
+        if (state.ui_zoom) setUiZoom(state.ui_zoom);
+        if (state.audio) setAudio(state.audio);
+        if (state.toast_title) setToastTitle(state.toast_title);
+        if (state.toast_subtitle) setToastBody(state.toast_subtitle);
+        if (state.toast_kind) {
+          setToastAccent(
+            state.toast_kind === "seerr_available" ? "#A78BFA" : "#34D399"
+          );
+        }
+        if (state.kind === "volume_hud") {
+          scheduleAutoHide(2600);
+        } else if (state.kind === "toast") {
+          scheduleAutoHide(4500);
+        }
+      })
+      .catch(() => {});
+  }, [scheduleAutoHide]);
 
   // Listen to Rust `hometv://overlay-show` events when the floating window is raised
   useEffect(() => {
@@ -205,12 +261,24 @@ export const OverlayApp: React.FC = () => {
           setMode(payload.kind);
           setPendingPower(null);
           setNotice(null);
+          if (payload.ui_zoom) {
+            setUiZoom(payload.ui_zoom);
+          }
           if (payload.audio) {
             setAudio(payload.audio);
           }
+          if (payload.kind === "toast") {
+            setToastTitle(payload.toast_title || "HomeTV");
+            setToastBody(payload.toast_subtitle || "");
+            setToastAccent(
+              payload.toast_kind === "seerr_available" ? "#A78BFA" : "#34D399"
+            );
+            scheduleAutoHide(4500);
+            return;
+          }
           refreshData(payload.kind);
           if (payload.kind === "volume_hud") {
-            scheduleVolumeAutoHide();
+            scheduleAutoHide(2600);
           } else if (hideTimerRef.current !== null) {
             window.clearTimeout(hideTimerRef.current);
             hideTimerRef.current = null;
@@ -230,11 +298,11 @@ export const OverlayApp: React.FC = () => {
         window.clearTimeout(hideTimerRef.current);
       }
     };
-  }, [refreshData, scheduleVolumeAutoHide]);
+  }, [refreshData, scheduleAutoHide]);
 
   // Auto-focus first navigable item whenever overlay mode opens/switches
   useEffect(() => {
-    if (mode === "volume_hud") return;
+    if (mode === "volume_hud" || mode === "toast") return;
     const t = window.setTimeout(() => {
       const items = getOverlayItems(rootRef.current);
       if (items.length > 0 && !rootRef.current?.contains(document.activeElement)) {
@@ -336,6 +404,39 @@ export const OverlayApp: React.FC = () => {
 
   const vol = Math.min(100, Math.max(0, audio?.volume_percent ?? 0));
   const muted = Boolean(audio?.muted);
+
+  if (mode === "toast") {
+    return (
+      <div className="w-screen h-screen flex items-center justify-center p-2 bg-transparent">
+        <div
+          role="status"
+          onClick={() => void hideOverlayWindow()}
+          className="tv-glass-hud w-full rounded-2xl px-4 py-3 flex items-center gap-3.5 border border-white/25 shadow-[0_18px_48px_rgba(0,0,0,0.72)] cursor-pointer"
+        >
+          <span
+            className="w-3 h-3 rounded-full shrink-0"
+            style={{
+              backgroundColor: toastAccent,
+              boxShadow: `0 0 12px ${toastAccent}`,
+            }}
+          />
+          <div className="flex-1 min-w-0">
+            <div className="text-xs font-semibold text-white truncate">
+              {toastTitle}
+            </div>
+            {toastBody && (
+              <div className="text-[11px] text-white/75 truncate mt-0.5">
+                {toastBody}
+              </div>
+            )}
+          </div>
+          <span className="text-[10px] uppercase tracking-wider text-white/50 shrink-0">
+            HomeTV
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   if (mode === "volume_hud") {
     const activeSink =
@@ -453,7 +554,7 @@ export const OverlayApp: React.FC = () => {
                         type="button"
                         data-nav-item=""
                         onClick={() => {
-                          void focusRunningApp(r.pid, r.name);
+                          void focusRunningApp(r.pid, r.name, r.app_id);
                           void hideOverlayWindow();
                         }}
                         className="tv-pill-btn flex-1 min-w-0 flex items-center gap-3 text-left p-1 rounded-xl cursor-pointer"

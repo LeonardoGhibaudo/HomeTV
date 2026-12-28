@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import {
+  autoDiscoverMediaServices,
   exportSettingsBackup,
   getDesktopIntegrationStatus,
   getJellyfinShelf,
+  getMediaPipeline,
   importSettingsBackup,
   installDesktopIntegration,
   normalizeCasaosHost,
@@ -12,6 +14,7 @@ import {
   testCasaosConnection,
 } from "../lib/tauri";
 import { playUiSound } from "../lib/sound";
+import { t } from "../lib/i18n";
 import {
   AnimationIntensity,
   AppEntry,
@@ -26,6 +29,7 @@ import {
   GlassQuality,
   GridColumnsMode,
   GridDensity,
+  MediaDiscoveryResult,
   RemoteServerStatus,
   ScreensaverDateFormat,
   ScreensaverStyle,
@@ -299,8 +303,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [confirmUpdate, setConfirmUpdate] = useState(false);
-  const [jellyfinTestMsg, setJellyfinTestMsg] = useState<string | null>(null);
   const [testingJellyfin, setTestingJellyfin] = useState(false);
+  const [mediaPipelineTestMsg, setMediaPipelineTestMsg] = useState<
+    string | null
+  >(null);
+  const [testingMediaPipeline, setTestingMediaPipeline] = useState(false);
+  const [discoveringMedia, setDiscoveringMedia] = useState(false);
+  const [discoveryResult, setDiscoveryResult] =
+    useState<MediaDiscoveryResult | null>(null);
+  const [showTxAuth, setShowTxAuth] = useState(
+    () =>
+      Boolean(
+        settings.transmission_username.trim() || settings.transmission_password
+      )
+  );
+  const [ramPresetApplied, setRamPresetApplied] = useState(false);
   const [desktopStatus, setDesktopStatus] =
     useState<DesktopIntegrationStatus | null>(null);
   const [desktopInstalling, setDesktopInstalling] = useState(false);
@@ -752,7 +769,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 sm:p-6 animate-modal-backdrop"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
@@ -761,92 +778,137 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div
         ref={resolvedPanelRef}
         tabIndex={-1}
-        className="liquid-glass-modal animate-modal-in w-full max-w-5xl rounded-[28px] p-5 sm:p-7 text-white max-h-[90vh] flex flex-col overflow-hidden outline-none"
+        className="animate-modal-in w-full max-w-6xl rounded-3xl bg-[#13161F] border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.85)] text-white h-[88vh] max-h-[88vh] flex flex-col sm:flex-row overflow-hidden outline-none"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/10 shrink-0">
-          <div className="min-w-0">
-            <h2
-              id="settings-modal-title"
-              className="font-display text-2xl font-semibold tracking-tight text-white"
-            >
-              Impostazioni HomeTV
-            </h2>
-            <p className="text-xs text-white/55 mt-0.5">
-              Sfondo, aspetto, salvaschermo, connessione CasaOS, app e diagnostica
-            </p>
-          </div>
-          <button
-            type="button"
-            data-nav-item
-            onClick={handleCloseSafely}
-            aria-label="Chiudi impostazioni"
-            className="tv-pill-btn w-9 h-9 rounded-full bg-white/12 hover:bg-white/22 flex items-center justify-center text-white cursor-pointer shrink-0"
-          >
-            <svg viewBox="0 0 20 20" fill="none" className="w-4 h-4">
-              <path
-                d="M5 5L15 15M15 5L5 15"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
-        </div>
-
-        {/* 5-Tab Switcher */}
-        <div
-          role="tablist"
-          aria-label="Sezioni impostazioni"
-          className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 p-1.5 rounded-2xl bg-black/40 border border-white/12 my-4 shrink-0"
-        >
-          {(
-            [
-              { id: "wallpaper", label: "Sfondo" },
-              { id: "appearance", label: "Aspetto" },
-              { id: "screensaver", label: "Salvaschermo" },
-              { id: "casaos", label: "CasaOS" },
-              { id: "system", label: "App & Sistema" },
-            ] as const
-          ).map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                role="tab"
-                type="button"
-                data-nav-item
-                data-nav-tab
-                aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
-                className={`tv-pill-btn flex-1 min-w-fit py-2 px-2 sm:px-3 rounded-xl text-xs sm:text-[13px] font-medium cursor-pointer whitespace-nowrap text-center ${
-                  active
-                    ? "tv-active-light shadow-sm"
-                    : "text-white/75 hover:text-white"
-                }`}
+        {/* Left Vertical Sidebar (Google TV / PS5 style) */}
+        <aside className="w-full sm:w-56 lg:w-64 shrink-0 bg-[#0D1017] border-b sm:border-b-0 sm:border-r border-white/10 p-3.5 sm:p-4 flex flex-col justify-between gap-3">
+          <div className="space-y-3 min-w-0">
+            <div className="px-2 pt-1">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-sky-300">
+                Cinema Slate
+              </div>
+              <h2
+                id="settings-modal-title"
+                className="font-display text-lg font-semibold tracking-tight text-white mt-0.5"
               >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+                {t(settings.language, "settings")}
+              </h2>
+            </div>
 
-        {/* Scrollable body with .tv-scrollport-pad so focus glows never clip */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden tv-scroll tv-scrollport-pad px-2.5 -mx-2.5 py-1.5">
-          <div
-            key={activeTab}
-            className="animate-tab-in space-y-5"
-          >
-            {/* TAB 1: SFONDO */}
-            {activeTab === "wallpaper" && (
-              <>
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60 mb-3">
-                    Preset fotografici locali
-                  </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {WALLPAPER_PRESETS.map((preset) => {
+            <div
+              role="tablist"
+              aria-orientation="vertical"
+              aria-label="Sezioni impostazioni"
+              className="flex sm:flex-col gap-1.5 px-1.5 py-1 overflow-x-auto sm:overflow-visible tv-scroll"
+            >
+              {(
+                [
+                  { id: "wallpaper", label: t(settings.language, "tabWallpaper"), icon: "🖼" },
+                  { id: "appearance", label: t(settings.language, "tabAppearance"), icon: "✦" },
+                  { id: "screensaver", label: t(settings.language, "tabScreensaver"), icon: "◷" },
+                  { id: "casaos", label: t(settings.language, "tabServices"), icon: "⚡" },
+                  { id: "system", label: t(settings.language, "tabSystem"), icon: "⚙" },
+                ] as const
+              ).map((tab) => {
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    role="tab"
+                    type="button"
+                    data-nav-item
+                    data-nav-tab
+                    aria-selected={active}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`tv-pill-btn flex items-center gap-2.5 w-auto sm:w-full py-2.5 px-3 rounded-xl text-xs sm:text-[13px] font-medium cursor-pointer whitespace-nowrap text-left shrink-0 ${
+                      active
+                        ? "tv-active-light shadow-sm"
+                        : "text-white/75 hover:text-white hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    <span className="text-sm leading-none shrink-0" aria-hidden="true">
+                      {tab.icon}
+                    </span>
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="hidden sm:flex flex-col gap-2 pt-3 border-t border-white/10">
+            <button
+              type="button"
+              data-nav-item
+              onClick={handleResetDefaults}
+              className="tv-pill-btn w-full py-2 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-xs text-white/70 hover:text-white text-left cursor-pointer whitespace-nowrap"
+            >
+              {t(settings.language, "resetDefaults")}
+            </button>
+            <button
+              type="button"
+              data-nav-item
+              onClick={handleCloseSafely}
+              className="tv-pill-btn tv-active-light w-full py-2 px-3 rounded-xl text-xs font-semibold text-center cursor-pointer whitespace-nowrap"
+            >
+              {t(settings.language, "doneEsc")}
+            </button>
+          </div>
+        </aside>
+
+        {/* Right Content Pane */}
+        <div className="flex-1 min-w-0 flex flex-col overflow-hidden p-4 sm:p-6">
+          <div className="flex items-center justify-between gap-4 pb-3.5 mb-3 border-b border-white/10 shrink-0">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-white">
+                {activeTab === "wallpaper"
+                  ? "Sfondo & Tema Base"
+                  : activeTab === "appearance"
+                    ? "Aspetto, Zoom & Profilo 3 GB RAM"
+                    : activeTab === "screensaver"
+                      ? "Salvaschermo"
+                      : activeTab === "casaos"
+                        ? "Servizi & Media (Jellyfin · Transmission · Seerr · CasaOS)"
+                        : "App, Aggiornamenti & Sistema"}
+              </div>
+              <p className="text-[11px] text-white/50 mt-0.5 truncate">
+                {t(settings.language, "sidebarNavHint")}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-nav-item
+              onClick={handleCloseSafely}
+              aria-label="Chiudi impostazioni"
+              className="tv-pill-btn w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer shrink-0"
+            >
+              <svg viewBox="0 0 20 20" fill="none" className="w-4 h-4">
+                <path
+                  d="M5 5L15 15M15 5L5 15"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+          </div>
+
+          {/* Scrollable body with .tv-scrollport-pad so focus glows never clip */}
+          <div className="flex-1 overflow-y-auto overflow-x-hidden tv-scroll tv-scrollport-pad px-2 -mx-2 py-1">
+            <div
+              key={activeTab}
+              className="animate-tab-in space-y-5"
+            >
+              {/* TAB 1: SFONDO */}
+              {activeTab === "wallpaper" && (
+                <>
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60 mb-3">
+                      Sfondo Cinema Slate &amp; Preset Fotografici
+                    </h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      {WALLPAPER_PRESETS.map((preset) => {
                       const selected = settings.wallpaper_preset === preset.id;
                       return (
                         <button
@@ -1063,6 +1125,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     checked={settings.reduced_effects}
                     onToggle={(v) => update({ reduced_effects: v })}
                   />
+
+                  {/* Language Selector (English default / Italiano) */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-3 px-4 rounded-2xl bg-white/[0.04] border border-white/10">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-white">
+                        {t(settings.language, "languageLabel")}
+                      </div>
+                      <div className="text-xs text-white/55">
+                        {t(settings.language, "languageDesc")}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(
+                        [
+                          { id: "en", label: "English" },
+                          { id: "it", label: "Italiano" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-nav-item
+                          onClick={() => update({ language: opt.id })}
+                          className={`tv-pill-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                            settings.language === opt.id
+                              ? "tv-active-light"
+                              : "bg-white/10 text-white/75 hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl bg-emerald-500/10 border border-emerald-400/30 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-emerald-100">
+                        {t(settings.language, "ramProfileTitle")}
+                      </div>
+                      <div className="text-[11px] text-white/65 mt-0.5">
+                        {t(settings.language, "ramProfileDesc")}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-nav-item
+                      onClick={() => {
+                        update({
+                          glass_quality: "performance",
+                          animation_intensity: "balanced",
+                          card_parallax_tilt: false,
+                          startup_style: "minimal",
+                          status_poll_interval_secs: 30,
+                          casaos_refresh_interval_secs: 30,
+                          ram_watchdog_enabled: true,
+                          ram_watchdog_threshold: 80,
+                        });
+                        setRamPresetApplied(true);
+                      }}
+                      className="tv-pill-btn tv-active-light px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {ramPresetApplied
+                        ? t(settings.language, "applied")
+                        : t(settings.language, "applyRamProfile")}
+                    </button>
+                  </div>
 
                   <ToggleRow
                     label="Parallax 3D e riflesso card"
@@ -1612,7 +1741,352 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {activeTab === "casaos" && (
               <>
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                  {/* Connessione Rapida Media (Jellyfin · Transmission · Seerr) */}
+                  <div className="rounded-2xl bg-white/[0.05] border border-white/15 p-4 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-sky-200">
+                          Connessione Rapida · Jellyfin, Transmission &amp; Seerr
+                        </h3>
+                        <p className="text-[11px] text-white/60 mt-0.5">
+                          Rileva automaticamente le porte locali (:8096, :9091, :5055) sul tuo server in 1 click.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          data-nav-item
+                          aria-disabled={discoveringMedia}
+                          onClick={async () => {
+                            if (discoveringMedia) return;
+                            setDiscoveringMedia(true);
+                            setMediaPipelineTestMsg(null);
+                            try {
+                              const found = await autoDiscoverMediaServices();
+                              setDiscoveryResult(found);
+                              const patch: Partial<AppSettings> = {};
+                              if (found.jellyfin.reachable) {
+                                patch.jellyfin_enabled = true;
+                                patch.jellyfin_url = found.jellyfin.url;
+                              }
+                              if (found.transmission.reachable) {
+                                patch.transmission_enabled = true;
+                                patch.transmission_url = found.transmission.url;
+                                if (found.transmission.needs_auth) {
+                                  setShowTxAuth(true);
+                                }
+                              }
+                              if (found.seerr.reachable) {
+                                patch.seerr_enabled = true;
+                                patch.seerr_url = found.seerr.url;
+                              }
+                              if (Object.keys(patch).length > 0) {
+                                update(patch);
+                              }
+                              onRefreshJellyfin?.();
+                            } catch (err) {
+                              setMediaPipelineTestMsg(String(err));
+                            } finally {
+                              setDiscoveringMedia(false);
+                            }
+                          }}
+                          className="tv-pill-btn tv-active-light px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          {discoveringMedia
+                            ? "Scansione..."
+                            : "⚡ Rileva Automaticamente"}
+                        </button>
+                        <button
+                          type="button"
+                          data-nav-item
+                          aria-disabled={testingMediaPipeline || testingJellyfin}
+                          onClick={async () => {
+                            if (testingMediaPipeline || testingJellyfin) return;
+                            setTestingMediaPipeline(true);
+                            setTestingJellyfin(true);
+                            setMediaPipelineTestMsg(null);
+                            try {
+                              const [pipe, jf] = await Promise.all([
+                                getMediaPipeline(true),
+                                getJellyfinShelf(true),
+                              ]);
+                              const parts = [
+                                jf.connected
+                                  ? "Jellyfin OK"
+                                  : `Jellyfin: ${jf.error || "API Key opzionale"}`,
+                                pipe.transmission.connected
+                                  ? `Transmission OK (${pipe.transmission.torrents.length})`
+                                  : `Transmission: ${pipe.transmission.error || "offline"}`,
+                                pipe.seerr.connected
+                                  ? `Seerr OK (${pipe.seerr.requests.length})`
+                                  : `Seerr: ${pipe.seerr.error || "inserisci API Key"}`,
+                              ];
+                              setMediaPipelineTestMsg(parts.join(" · "));
+                              onRefreshJellyfin?.();
+                            } catch (err) {
+                              setMediaPipelineTestMsg(String(err));
+                            } finally {
+                              setTestingMediaPipeline(false);
+                              setTestingJellyfin(false);
+                            }
+                          }}
+                          className="tv-pill-btn liquid-glass-pill px-3.5 py-1.5 rounded-full text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+                        >
+                          {testingMediaPipeline ? "Verifica..." : "Testa Tutto"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {discoveryResult && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                        {[
+                          { label: "Jellyfin", item: discoveryResult.jellyfin },
+                          {
+                            label: "Transmission",
+                            item: discoveryResult.transmission,
+                          },
+                          { label: "Seerr", item: discoveryResult.seerr },
+                        ].map(({ label, item }) => (
+                          <div
+                            key={label}
+                            className={`rounded-xl px-3 py-2 border ${
+                              item.reachable
+                                ? "bg-emerald-500/12 border-emerald-400/35 text-emerald-100"
+                                : "bg-white/[0.04] border-white/10 text-white/60"
+                            }`}
+                          >
+                            <div className="font-semibold">{label}</div>
+                            <div className="truncate opacity-85 mt-0.5">
+                              {item.detail}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {mediaPipelineTestMsg && (
+                      <div
+                        role="status"
+                        className="text-xs text-sky-100 bg-sky-500/15 border border-sky-400/30 rounded-xl px-3.5 py-2"
+                      >
+                        {mediaPipelineTestMsg}
+                      </div>
+                    )}
+
+                    {/* 3 Clean Service Cards */}
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                      {/* Jellyfin */}
+                      <div className="rounded-2xl bg-black/30 border border-white/10 p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-sky-200">
+                            Jellyfin (:8096)
+                          </span>
+                          <button
+                            type="button"
+                            data-nav-item
+                            onClick={() =>
+                              update({
+                                jellyfin_enabled: !settings.jellyfin_enabled,
+                              })
+                            }
+                            className={`tv-pill-btn px-2.5 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                              settings.jellyfin_enabled
+                                ? "bg-sky-400/25 text-sky-100 border border-sky-300/40"
+                                : "bg-white/10 text-white/60"
+                            }`}
+                          >
+                            {settings.jellyfin_enabled ? "Attivo" : "Spento"}
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          data-nav-item
+                          aria-label="URL Jellyfin"
+                          value={settings.jellyfin_url}
+                          onChange={(e) =>
+                            update({ jellyfin_url: e.target.value })
+                          }
+                          placeholder="http://127.0.0.1:8096"
+                          className="w-full rounded-xl bg-black/45 border border-white/15 px-3 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-white/60"
+                        />
+                        <input
+                          type="password"
+                          data-nav-item
+                          aria-label="API Key Jellyfin"
+                          value={settings.jellyfin_api_key}
+                          onChange={(e) =>
+                            update({ jellyfin_api_key: e.target.value })
+                          }
+                          placeholder="API Key (opz. per Top Shelf)"
+                          className="w-full rounded-xl bg-black/45 border border-white/15 px-3 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-white/60"
+                        />
+                        <button
+                          type="button"
+                          data-nav-item
+                          onClick={() =>
+                            update({
+                              jellyfin_tv_mode: !settings.jellyfin_tv_mode,
+                            })
+                          }
+                          className={`tv-pill-btn w-full py-1.5 px-3 rounded-xl text-[11px] font-medium text-left cursor-pointer border ${
+                            settings.jellyfin_tv_mode
+                              ? "bg-sky-400/15 border-sky-300/35 text-sky-100"
+                              : "bg-white/5 border-white/10 text-white/65"
+                          }`}
+                        >
+                          Modalità TV (stile YouTube):{" "}
+                          {settings.jellyfin_tv_mode ? "ON" : "OFF"}
+                        </button>
+                      </div>
+
+                      {/* Transmission */}
+                      <div className="rounded-2xl bg-black/30 border border-white/10 p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-amber-200">
+                            Transmission (:9091)
+                          </span>
+                          <button
+                            type="button"
+                            data-nav-item
+                            onClick={() =>
+                              update({
+                                transmission_enabled:
+                                  !settings.transmission_enabled,
+                              })
+                            }
+                            className={`tv-pill-btn px-2.5 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                              settings.transmission_enabled
+                                ? "bg-amber-400/25 text-amber-100 border border-amber-300/40"
+                                : "bg-white/10 text-white/60"
+                            }`}
+                          >
+                            {settings.transmission_enabled
+                              ? "Attivo"
+                              : "Spento"}
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          data-nav-item
+                          aria-label="URL Transmission"
+                          value={settings.transmission_url}
+                          onChange={(e) =>
+                            update({ transmission_url: e.target.value })
+                          }
+                          placeholder="http://127.0.0.1:9091"
+                          className="w-full rounded-xl bg-black/45 border border-white/15 px-3 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-white/60"
+                        />
+                        <button
+                          type="button"
+                          data-nav-item
+                          onClick={() => setShowTxAuth((v) => !v)}
+                          className="tv-pill-btn w-full py-1.5 px-3 rounded-xl bg-white/5 border border-white/10 text-[11px] text-white/75 text-left cursor-pointer"
+                        >
+                          {showTxAuth
+                            ? "▾ Nascondi login"
+                            : "▸ Richiede utente/password?"}
+                        </button>
+                        {showTxAuth && (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <input
+                              type="text"
+                              data-nav-item
+                              value={settings.transmission_username}
+                              onChange={(e) =>
+                                update({
+                                  transmission_username: e.target.value,
+                                })
+                              }
+                              placeholder="Utente"
+                              className="w-full rounded-xl bg-black/45 border border-white/15 px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-white/60"
+                            />
+                            <input
+                              type="password"
+                              data-nav-item
+                              value={settings.transmission_password}
+                              onChange={(e) =>
+                                update({
+                                  transmission_password: e.target.value,
+                                })
+                              }
+                              placeholder="Password"
+                              className="w-full rounded-xl bg-black/45 border border-white/15 px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-white/60"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Seerr */}
+                      <div className="rounded-2xl bg-black/30 border border-white/10 p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-violet-200">
+                            Seerr (:5055)
+                          </span>
+                          <button
+                            type="button"
+                            data-nav-item
+                            onClick={() =>
+                              update({ seerr_enabled: !settings.seerr_enabled })
+                            }
+                            className={`tv-pill-btn px-2.5 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                              settings.seerr_enabled
+                                ? "bg-violet-400/25 text-violet-100 border border-violet-300/40"
+                                : "bg-white/10 text-white/60"
+                            }`}
+                          >
+                            {settings.seerr_enabled ? "Attivo" : "Spento"}
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          data-nav-item
+                          aria-label="URL Seerr"
+                          value={settings.seerr_url}
+                          onChange={(e) =>
+                            update({ seerr_url: e.target.value })
+                          }
+                          placeholder="http://127.0.0.1:5055"
+                          className="w-full rounded-xl bg-black/45 border border-white/15 px-3 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-white/60"
+                        />
+                        <input
+                          type="password"
+                          data-nav-item
+                          aria-label="API Key Seerr"
+                          value={settings.seerr_api_key}
+                          onChange={(e) =>
+                            update({ seerr_api_key: e.target.value })
+                          }
+                          placeholder="API Key (Seerr → Generali)"
+                          className="w-full rounded-xl bg-black/45 border border-white/15 px-3 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-white/60"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <ToggleRow
+                        label="Widget Home"
+                        description="Transmission + Seerr in alto a destra"
+                        checked={settings.show_media_widget}
+                        onToggle={(v) => update({ show_media_widget: v })}
+                      />
+                      <ToggleRow
+                        label="Salvaschermo"
+                        description="Download e richieste su screensaver"
+                        checked={settings.screensaver_show_media}
+                        onToggle={(v) => update({ screensaver_show_media: v })}
+                      />
+                      <ToggleRow
+                        label="Notifiche Live"
+                        description="Toast globale anche sopra YouTube"
+                        checked={settings.media_notifications_enabled}
+                        onToggle={(v) =>
+                          update({ media_notifications_enabled: v })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
                       Connessione Server CasaOS
                     </h3>
@@ -2183,7 +2657,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-semibold text-white">
                           Versione attuale: v
-                          {updateInfo?.current_version || "1.3.0"}
+                          {updateInfo?.current_version || "1.4.0"}
                         </span>
                         {updateInfo && !updateInfo.update_available && (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-100 text-[11px] font-medium">
@@ -2765,87 +3239,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
                   </div>
 
-                  {/* Jellyfin Dynamic Top Shelf */}
-                  <div className="pt-2 space-y-2.5">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
-                      Top Shelf Dinamica Jellyfin
-                    </h3>
-                    <ToggleRow
-                      label="Mostra 'Continua a guardare' da Jellyfin"
-                      description="Mostra le copertine recenti e i progressi nella Top Shelf quando selezioni Jellyfin"
-                      checked={settings.jellyfin_enabled}
-                      onToggle={(v) => update({ jellyfin_enabled: v })}
-                    />
-                    {settings.jellyfin_enabled && (
-                      <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 space-y-3">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <label className="block">
-                            <span className="text-xs font-medium text-white/75">
-                              URL Server Jellyfin
-                            </span>
-                            <input
-                              type="text"
-                              data-nav-item
-                              value={settings.jellyfin_url}
-                              onChange={(e) =>
-                                update({ jellyfin_url: e.target.value })
-                              }
-                              placeholder="http://127.0.0.1:8096"
-                              className="mt-1.5 w-full rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/60"
-                            />
-                          </label>
-                          <label className="block">
-                            <span className="text-xs font-medium text-white/75">
-                              API Key Jellyfin
-                            </span>
-                            <input
-                              type="password"
-                              data-nav-item
-                              value={settings.jellyfin_api_key}
-                              onChange={(e) =>
-                                update({ jellyfin_api_key: e.target.value })
-                              }
-                              placeholder="Chiave API Jellyfin"
-                              className="mt-1.5 w-full rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/60"
-                            />
-                          </label>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-white/55">
-                            {jellyfinTestMsg ||
-                              "Dashboard Jellyfin → Avanzate → Chiavi API"}
-                          </span>
-                          <button
-                            type="button"
-                            data-nav-item
-                            aria-disabled={testingJellyfin}
-                            onClick={async () => {
-                              if (testingJellyfin) return;
-                              setTestingJellyfin(true);
-                              setJellyfinTestMsg(null);
-                              try {
-                                const data = await getJellyfinShelf(true);
-                                setJellyfinTestMsg(
-                                  data.connected
-                                    ? `Connesso! ${data.resume_items.length} da riprendere, ${data.latest_items.length} recenti.`
-                                    : data.error || "Jellyfin non raggiungibile."
-                                );
-                                onRefreshJellyfin?.();
-                              } catch (err) {
-                                setJellyfinTestMsg(String(err));
-                              } finally {
-                                setTestingJellyfin(false);
-                              }
-                            }}
-                            className="tv-pill-btn liquid-glass-pill px-3.5 py-1.5 rounded-full text-xs font-semibold text-white cursor-pointer shrink-0"
-                          >
-                            {testingJellyfin ? "Verifica..." : "Testa Jellyfin"}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
                   {/* Smartphone LAN Web Remote */}
                   <div className="pt-2 space-y-2.5">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-white/60">
@@ -2949,25 +3342,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
           </div>
         </div>
-
-        {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 mt-4 border-t border-white/10 shrink-0">
-          <button
-            type="button"
-            data-nav-item
-            onClick={handleResetDefaults}
-            className="tv-pill-btn px-3 py-1.5 rounded-full text-xs text-white/65 hover:text-white cursor-pointer whitespace-nowrap"
-          >
-            Ripristina predefiniti
-          </button>
-          <button
-            type="button"
-            data-nav-item
-            onClick={handleCloseSafely}
-            className="tv-pill-btn tv-active-light px-6 py-2 rounded-full text-sm font-semibold cursor-pointer whitespace-nowrap"
-          >
-            Fatto (Esc)
-          </button>
         </div>
       </div>
     </div>

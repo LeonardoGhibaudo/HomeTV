@@ -29,8 +29,11 @@ import {
   InstallSystemAppInput,
   JellyfinShelfData,
   LanInfo,
+  MediaDiscoveryResult,
+  MediaPipelineSnapshot,
   NewAppInput,
   NowPlayingState,
+  OverlayShowEvent,
   PowerAction,
   PowerActionResult,
   RecentAppEntry,
@@ -975,6 +978,7 @@ export function applyAppOrderAndVisibility(
 export function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
   const merged = { ...DEFAULT_SETTINGS, ...raw };
   const validPresets = new Set([
+    "slate",
     "tokyo",
     "kyoto-neon",
     "fuji-aurora",
@@ -1227,6 +1231,49 @@ export function sanitizeSettings(raw: Partial<AppSettings>): AppSettings {
       merged.global_shortcuts_enabled,
       DEFAULT_SETTINGS.global_shortcuts_enabled
     ),
+    transmission_enabled: asBool(
+      merged.transmission_enabled,
+      DEFAULT_SETTINGS.transmission_enabled
+    ),
+    transmission_url:
+      typeof merged.transmission_url === "string" &&
+      merged.transmission_url.trim().length > 0
+        ? merged.transmission_url.trim()
+        : DEFAULT_SETTINGS.transmission_url,
+    transmission_username:
+      typeof merged.transmission_username === "string"
+        ? merged.transmission_username.trim()
+        : "",
+    transmission_password:
+      typeof merged.transmission_password === "string"
+        ? merged.transmission_password
+        : "",
+    seerr_enabled: asBool(merged.seerr_enabled, DEFAULT_SETTINGS.seerr_enabled),
+    seerr_url:
+      typeof merged.seerr_url === "string" && merged.seerr_url.trim().length > 0
+        ? merged.seerr_url.trim()
+        : DEFAULT_SETTINGS.seerr_url,
+    seerr_api_key:
+      typeof merged.seerr_api_key === "string"
+        ? merged.seerr_api_key.trim()
+        : "",
+    show_media_widget: asBool(
+      merged.show_media_widget,
+      DEFAULT_SETTINGS.show_media_widget
+    ),
+    screensaver_show_media: asBool(
+      merged.screensaver_show_media,
+      DEFAULT_SETTINGS.screensaver_show_media
+    ),
+    media_notifications_enabled: asBool(
+      merged.media_notifications_enabled,
+      DEFAULT_SETTINGS.media_notifications_enabled
+    ),
+    jellyfin_tv_mode: asBool(
+      merged.jellyfin_tv_mode,
+      DEFAULT_SETTINGS.jellyfin_tv_mode
+    ),
+    language: merged.language === "it" ? "it" : "en",
   };
 }
 
@@ -2223,7 +2270,7 @@ export async function checkForUpdate(force = false): Promise<UpdateInfo> {
   if (isTauriRuntime()) {
     return invoke<UpdateInfo>("check_for_update", { force });
   }
-  const currentVersion = "1.3.0";
+  const currentVersion = "1.4.0";
   const mockOverrides = getPreviewMockOverrides();
   if (mockOverrides.updateVersion !== undefined) {
     const mockedLatest = mockOverrides.updateVersion || currentVersion;
@@ -2499,10 +2546,11 @@ export async function getRunningApps(): Promise<RunningAppEntry[]> {
 
 export async function focusRunningApp(
   pid: number,
-  appName?: string
+  appName?: string,
+  appId?: string
 ): Promise<string> {
   if (isTauriRuntime()) {
-    return invoke<string>("focus_running_app", { pid, appName });
+    return invoke<string>("focus_running_app", { pid, appId, appName });
   }
   return `Anteprima: ritorno a ${appName || `PID ${pid}`}`;
 }
@@ -2641,5 +2689,147 @@ export async function hideOverlayWindow(): Promise<void> {
 export async function showMainHome(): Promise<void> {
   if (isTauriRuntime()) {
     await invoke<void>("show_main_home");
+  }
+}
+
+let previewAltSpeed = false;
+let previewPausedAll = false;
+
+export async function getMediaPipeline(
+  force = false
+): Promise<MediaPipelineSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<MediaPipelineSnapshot>("get_media_pipeline", { force });
+  }
+  const s = readFallbackSettings();
+  return {
+    transmission: {
+      connected: s.transmission_enabled,
+      url: s.transmission_url,
+      active_downloads: previewPausedAll ? 0 : 1,
+      seeding_count: 1,
+      paused_count: previewPausedAll ? 2 : 0,
+      total_download_bps: previewPausedAll ? 0 : previewAltSpeed ? 1_200_000 : 8_400_000,
+      total_upload_bps: 320_000,
+      alt_speed_enabled: previewAltSpeed,
+      torrents: s.transmission_enabled
+        ? [
+            {
+              id: 1,
+              name: "Dune.Part.Two.2024.2160p.WEB-DL",
+              percent_done: 68,
+              status: previewPausedAll ? "paused" : "downloading",
+              rate_download_bps: previewPausedAll ? 0 : previewAltSpeed ? 1_200_000 : 8_400_000,
+              rate_upload_bps: 180_000,
+              eta_secs: 420,
+              total_size_bytes: 9_600_000_000,
+            },
+            {
+              id: 2,
+              name: "Severance.S02E05.1080p",
+              percent_done: 100,
+              status: previewPausedAll ? "paused" : "seeding",
+              rate_download_bps: 0,
+              rate_upload_bps: 140_000,
+              eta_secs: -1,
+              total_size_bytes: 2_100_000_000,
+            },
+          ]
+        : [],
+    },
+    seerr: {
+      connected: s.seerr_enabled,
+      url: s.seerr_url,
+      pending_count: 1,
+      available_count: 2,
+      requests: s.seerr_enabled
+        ? [
+            {
+              id: 101,
+              title: "Dune: Part Two",
+              media_type: "movie",
+              status_label: "In elaborazione",
+              status_code: 4,
+              requested_by: "Leonardo",
+              created_at: new Date().toISOString(),
+            },
+            {
+              id: 102,
+              title: "Severance",
+              media_type: "tv",
+              status_label: "Disponibile",
+              status_code: 5,
+              requested_by: "Leonardo",
+              created_at: new Date().toISOString(),
+            },
+            {
+              id: 103,
+              title: "Interstellar",
+              media_type: "movie",
+              status_label: "Disponibile",
+              status_code: 5,
+              requested_by: "poro",
+              created_at: new Date().toISOString(),
+            },
+          ]
+        : [],
+    },
+    fetched_at_ms: Date.now(),
+  };
+}
+
+export async function transmissionAction(
+  action: "pause_all" | "resume_all" | "toggle_alt_speed" | "pause" | "resume",
+  torrentId?: number
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("transmission_action", { action, torrentId });
+  }
+  if (action === "pause_all" || action === "pause") previewPausedAll = true;
+  if (action === "resume_all" || action === "resume") previewPausedAll = false;
+  if (action === "toggle_alt_speed") previewAltSpeed = !previewAltSpeed;
+  return "Comando Transmission eseguito (anteprima).";
+}
+
+export async function getOverlayState(): Promise<OverlayShowEvent | null> {
+  if (isTauriRuntime()) {
+    return invoke<OverlayShowEvent>("get_overlay_state");
+  }
+  return null;
+}
+
+export async function autoDiscoverMediaServices(): Promise<MediaDiscoveryResult> {
+  if (isTauriRuntime()) {
+    return invoke<MediaDiscoveryResult>("auto_discover_media_services");
+  }
+  return {
+    jellyfin: {
+      reachable: true,
+      url: "http://127.0.0.1:8096",
+      needs_auth: false,
+      detail: "Trovato: Jellyfin HomeTV (:8096)",
+    },
+    transmission: {
+      reachable: true,
+      url: "http://127.0.0.1:9091",
+      needs_auth: false,
+      detail: "Pronto su http://127.0.0.1:9091 (nessun login richiesto)",
+    },
+    seerr: {
+      reachable: true,
+      url: "http://127.0.0.1:5055",
+      needs_auth: true,
+      detail: "Seerr v2.1.0 pronto (:5055)",
+    },
+  };
+}
+
+export async function showGlobalToast(
+  title: string,
+  subtitle: string,
+  kind?: string
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("show_global_toast", { title, subtitle, kind });
   }
 }

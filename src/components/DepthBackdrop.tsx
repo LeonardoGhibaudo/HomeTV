@@ -7,6 +7,7 @@ interface DepthBackdropProps {
   effectiveCssWidth?: number;
   reducedEffects?: boolean;
   animationIntensity?: AnimationIntensity;
+  hideHeroClock?: boolean;
 }
 
 const FALLBACK_WALLPAPER_SRC = "/tokyo-bg.jpg";
@@ -34,6 +35,7 @@ export const DepthBackdrop: React.FC<DepthBackdropProps> = React.memo(
     effectiveCssWidth,
     reducedEffects,
     animationIntensity,
+    hideHeroClock = false,
   }) => {
     const [now, setNow] = useState<Date>(() => new Date());
     const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -77,6 +79,7 @@ export const DepthBackdrop: React.FC<DepthBackdropProps> = React.memo(
       return () => window.clearInterval(timer);
     }, []);
 
+    const isSlate = settings.wallpaper_preset === "slate";
     const isTokyo = settings.wallpaper_preset === "tokyo";
     const isCustom =
       settings.wallpaper_preset === "custom" &&
@@ -85,11 +88,16 @@ export const DepthBackdrop: React.FC<DepthBackdropProps> = React.memo(
       WALLPAPER_PRESETS.find((p) => p.id === settings.wallpaper_preset) ??
       WALLPAPER_PRESETS[0];
 
-    const primarySrc = isCustom
-      ? settings.custom_wallpaper_url || FALLBACK_WALLPAPER_SRC
-      : activePreset.imageSrc;
-    const resolvedSrc =
-      failedSrc === primarySrc ? FALLBACK_WALLPAPER_SRC : primarySrc;
+    const primarySrc = isSlate
+      ? ""
+      : isCustom
+        ? settings.custom_wallpaper_url || FALLBACK_WALLPAPER_SRC
+        : activePreset.imageSrc;
+    const resolvedSrc = isSlate
+      ? ""
+      : failedSrc === primarySrc
+        ? FALLBACK_WALLPAPER_SRC
+        : primarySrc;
 
     useEffect(() => {
       setFailedSrc(null);
@@ -101,6 +109,7 @@ export const DepthBackdrop: React.FC<DepthBackdropProps> = React.memo(
       (typeof window !== "undefined" ? window.innerWidth : 1280);
 
     const showHeroClock =
+      !hideHeroClock &&
       settings.show_clock &&
       settings.clock_style === "depth" &&
       settings.show_top_shelf &&
@@ -116,43 +125,41 @@ export const DepthBackdrop: React.FC<DepthBackdropProps> = React.memo(
 
     return (
       <div
-        className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none bg-[#06080f]"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none bg-[#0b0d12]"
         aria-hidden="true"
       >
-        {/* Layer 1: Real local photographic preset or custom wallpaper <img> */}
-        <img
-          src={resolvedSrc}
-          alt=""
-          onError={() => {
-            if (resolvedSrc !== FALLBACK_WALLPAPER_SRC) {
-              setFailedSrc(primarySrc);
-            }
-          }}
-          className="absolute inset-0 w-full h-full object-cover object-center"
-          draggable={false}
-        />
-
-        {/* GPU-composited dual-layer crossfading ambient atmospheric tint (suppressed in reducedEffects) */}
-        {!effectiveReduced && (
-          <>
-            <div
-              className={`tv-ambient-bloom absolute inset-0 ${
-                disableCrossfade ? "" : "transition-opacity duration-500"
-              } ${accentLayers.active === "a" ? "opacity-100" : "opacity-0"}`}
-              style={{
-                background: `radial-gradient(ellipse 62% 50% at 20% 26%, ${accentLayers.a}26 0%, transparent 72%)`,
-              }}
-            />
-            <div
-              className={`tv-ambient-bloom absolute inset-0 ${
-                disableCrossfade ? "" : "transition-opacity duration-500"
-              } ${accentLayers.active === "b" ? "opacity-100" : "opacity-0"}`}
-              style={{
-                background: `radial-gradient(ellipse 62% 50% at 20% 26%, ${accentLayers.b}26 0%, transparent 72%)`,
-              }}
-            />
-          </>
+        {/* Layer 1: Solid Cinema Slate (0 MB RAM) OR optional photographic wallpaper */}
+        {!isSlate && resolvedSrc && (
+          <img
+            src={resolvedSrc}
+            alt=""
+            onError={() => {
+              if (resolvedSrc !== FALLBACK_WALLPAPER_SRC) {
+                setFailedSrc(primarySrc);
+              }
+            }}
+            className="absolute inset-0 w-full h-full object-cover object-center"
+            draggable={false}
+          />
         )}
+
+        {/* Ultra-lightweight dynamic radial brand tint (0 GPU blur) */}
+        <div
+          className={`tv-ambient-bloom absolute inset-0 ${
+            disableCrossfade ? "" : "transition-opacity duration-500"
+          } ${accentLayers.active === "a" ? "opacity-100" : "opacity-0"}`}
+          style={{
+            background: `radial-gradient(ellipse 65% 55% at 18% 18%, ${accentLayers.a}24 0%, transparent 70%)`,
+          }}
+        />
+        <div
+          className={`tv-ambient-bloom absolute inset-0 ${
+            disableCrossfade ? "" : "transition-opacity duration-500"
+          } ${accentLayers.active === "b" ? "opacity-100" : "opacity-0"}`}
+          style={{
+            background: `radial-gradient(ellipse 65% 55% at 18% 18%, ${accentLayers.b}24 0%, transparent 70%)`,
+          }}
+        />
 
         {/* Layer 2: Apple Depth Effect Hero Clock (safely below StatusBar, hidden <1024px or when TopShelf hidden) */}
         {showHeroClock && (

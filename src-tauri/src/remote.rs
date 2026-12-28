@@ -287,6 +287,9 @@ pub fn is_allowed_remote_action(action: &str) -> bool {
                 | "set_audio_sink"
                 | "display_brightness"
                 | "night_mode_toggle"
+                | "transmission_pause_all"
+                | "transmission_resume_all"
+                | "transmission_toggle_alt_speed"
         )
 }
 
@@ -389,6 +392,14 @@ where
         "night_mode_toggle" => {
             let cur = get_display_state_blocking();
             let _ = set_display_state_blocking(cur.brightness_percent, !cur.night_mode);
+            RemoteDispatchOutcome {
+                ok: true,
+                target: RemoteDispatchTarget::Audio,
+                error: None,
+            }
+        }
+        "transmission_pause_all" | "transmission_resume_all" | "transmission_toggle_alt_speed" => {
+            on_launcher_command(cmd);
             RemoteDispatchOutcome {
                 ok: true,
                 target: RemoteDispatchTarget::Audio,
@@ -914,28 +925,38 @@ const REMOTE_HTML: &str = r#"<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
 <title>HomeTV Remote</title>
 <style>
-  :root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,sans-serif;}
+  :root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,sans-serif;--bg:#0b0d12;--card:#13161f;--elev:#1b202c;--line:rgba(255,255,255,.1);--accent:#38bdf8;}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;}
-  html,body{touch-action:manipulation;overscroll-behavior:none;-webkit-text-size-adjust:100%;user-select:none;-webkit-user-select:none;}
-  body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#141d34 0%,#070911 65%);color:#fff;padding:18px 16px 32px;display:flex;flex-direction:column;gap:14px;max-width:440px;margin-inline:auto;overflow-x:hidden;}
-  .glass{background:linear-gradient(135deg,rgba(255,255,255,.14),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.18);border-radius:24px;box-shadow:inset 0 1px 1px rgba(255,255,255,.3),0 14px 32px rgba(0,0,0,.45);touch-action:manipulation;}
-  header{display:flex;align-items:center;justify-content:space-between;padding:4px 4px 0;}
-  h1{font-size:18px;letter-spacing:.14em;text-transform:uppercase;margin:0;opacity:.92;}
-  .badge{font-size:11px;padding:5px 10px;border-radius:99px;background:rgba(56,189,248,.18);border:1px solid rgba(56,189,248,.35);color:#bae6fd;}
-  .badge.ext{background:rgba(16,185,129,.2);border-color:rgba(52,211,153,.4);color:#a7f3d0;}
-  .dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:16px;touch-action:manipulation;}
-  button{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#fff;border-radius:18px;font-size:15px;font-weight:600;padding:14px 10px;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:transform .12s ease,background .12s ease;}
-  button:active{transform:scale(.94);background:rgba(255,255,255,.22);}
-  .ok{background:#fff;color:#000;border-color:#fff;border-radius:50%;aspect-ratio:1/1;font-size:16px;}
-  .row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;}
-  .row-2{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;}
-  .text-form{display:flex;gap:8px;padding:12px;}
-  input[type="text"]{flex:1;background:rgba(0,0,0,.38);border:1px solid rgba(255,255,255,.18);border-radius:14px;color:#fff;padding:11px 13px;font-size:16px;outline:none;user-select:text;-webkit-user-select:text;touch-action:manipulation;}
-  input[type="range"]{touch-action:pan-x;}
-  .apps{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;padding:12px;}
-  .app-btn{text-align:left;padding:13px 14px;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .sec{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:rgba(255,255,255,.55);padding:0 6px;}
-  #err{color:#fda4af;font-size:12px;text-align:center;min-height:16px;}
+  html,body{height:100%;margin:0;padding:0;background:var(--bg);color:#fff;touch-action:manipulation;overscroll-behavior:none;-webkit-text-size-adjust:100%;user-select:none;-webkit-user-select:none;}
+  body{display:flex;flex-direction:column;max-width:460px;margin-inline:auto;overflow:hidden;}
+  header{display:flex;align-items:center;justify-content:space-between;padding:calc(12px + env(safe-area-inset-top,0px)) 16px 10px;background:var(--bg);border-bottom:1px solid var(--line);flex-shrink:0;}
+  h1{font-size:15px;letter-spacing:.16em;text-transform:uppercase;margin:0;font-weight:700;}
+  .badge{font-size:11px;font-weight:600;padding:4px 10px;border-radius:99px;background:#1a2234;border:1px solid rgba(56,189,248,.38);color:#bae6fd;}
+  .badge.ext{background:#122922;border-color:rgba(52,211,153,.45);color:#a7f3d0;}
+  main{flex:1;min-height:0;overflow-y:auto;padding:14px 14px 18px;display:flex;flex-direction:column;gap:12px;}
+  .pane{display:none;flex-direction:column;gap:12px;flex:1;min-height:0;}
+  .pane.active{display:flex;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px;}
+  .sec{font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.55);margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;}
+  button{border:1px solid var(--line);background:var(--elev);color:#fff;border-radius:16px;font-size:14px;font-weight:600;padding:13px 10px;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:transform .1s ease,background .1s ease;}
+  button:active{transform:scale(.95);background:#283044;}
+  .dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:14px;}
+  .dpad button{padding:18px 10px;font-size:18px;border-radius:18px;}
+  .ok{background:#fff;color:#000;border-color:#fff;border-radius:50%!important;aspect-ratio:1/1;font-size:16px!important;font-weight:700;}
+  .ok:active{background:#e2e8f0;}
+  .row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+  .row-2{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;}
+  .text-form{display:flex;gap:8px;}
+  input[type="text"]{flex:1;background:#0b0d12;border:1px solid rgba(255,255,255,.16);border-radius:14px;color:#fff;padding:12px 13px;font-size:16px;outline:none;user-select:text;-webkit-user-select:text;touch-action:manipulation;}
+  input[type="range"]{touch-action:pan-x;width:100%;height:6px;accent-color:var(--accent);}
+  .apps{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;}
+  .app-btn{text-align:left;padding:13px 12px;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  #touchpad{flex:1;min-height:240px;border-radius:18px;background:#0d1018;border:1.5px dashed rgba(255,255,255,.22);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:rgba(255,255,255,.45);font-size:13px;touch-action:none;user-select:none;}
+  #err{color:#fda4af;font-size:12px;text-align:center;min-height:16px;padding:0 12px;}
+  nav.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px 12px calc(10px + env(safe-area-inset-bottom,0px));background:#0e1118;border-top:1px solid var(--line);flex-shrink:0;}
+  nav.tabs button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:9px 6px;border-radius:14px;border:1px solid transparent;background:transparent;color:rgba(255,255,255,.6);font-size:11px;font-weight:600;}
+  nav.tabs button .ic{font-size:17px;line-height:1;}
+  nav.tabs button.active{background:#fff;color:#000;border-color:#fff;}
 </style>
 </head>
 <body>
@@ -944,96 +965,129 @@ const REMOTE_HTML: &str = r#"<!doctype html>
     <span class="badge" id="status">Connesso</span>
   </header>
 
-  <div class="glass dpad">
-    <div></div>
-    <button onclick="send('nav_up')">▲</button>
-    <div></div>
-    <button onclick="send('nav_left')">◀</button>
-    <button class="ok" onclick="send('select')">OK</button>
-    <button onclick="send('nav_right')">▶</button>
-    <div></div>
-    <button onclick="send('nav_down')">▼</button>
-    <div></div>
-  </div>
-
-  <div class="row">
-    <button onclick="send('back')">← Indietro</button>
-    <button onclick="send('home')">⌂ Home</button>
-    <button onclick="send('open_control_center')">⚙ Controllo</button>
-  </div>
-
-  <div class="row">
-    <button onclick="send('media_prev')">⏮ Prec</button>
-    <button onclick="send('play_pause')">⏯ Play</button>
-    <button onclick="send('media_next')">⏭ Succ</button>
-  </div>
-
-  <!-- Now Playing banner (shown when MPRIS/playerctl reports active media) -->
-  <div class="glass" id="np-box" style="display:none;padding:12px 14px;">
-    <div style="font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#7dd3fc;margin-bottom:2px;" id="np-player">In riproduzione</div>
-    <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="np-title"></div>
-    <div style="font-size:12px;color:rgba(255,255,255,.6);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="np-artist"></div>
-  </div>
-
-  <!-- v1.3 Live Volume Slider + Mute + Sinks -->
-  <div class="glass" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-      <span style="font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.65);">Volume TV</span>
-      <span style="font-family:ui-monospace,monospace;font-size:13px;font-weight:700;" id="vol-label">50%</span>
-    </div>
-    <div style="display:flex;align-items:center;gap:10px;">
-      <button onclick="send('volume_mute')" id="mute-btn" style="padding:10px 12px;border-radius:14px;font-size:13px;">Muto</button>
-      <input id="vol-slider" type="range" min="0" max="100" step="2" value="50" oninput="onVolSlide(this.value)" style="flex:1;accent-color:#38bdf8;height:6px;padding:0;border:none;background:transparent;" />
-    </div>
-    <div id="sinks-row" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
-  </div>
-
-  <!-- v1.3 Night Mode & Global Brightness -->
-  <div class="glass" style="padding:12px 16px;display:flex;flex-direction:column;gap:8px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-      <span style="font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.65);">Display · <span id="bri-label">100%</span></span>
-      <button onclick="toggleNight()" id="night-btn" style="padding:6px 12px;border-radius:99px;font-size:12px;">🌙 Notte: Off</button>
-    </div>
-    <input id="bri-slider" type="range" min="35" max="100" step="5" value="100" oninput="onBriSlide(this.value)" style="width:100%;accent-color:#fbbf24;height:6px;padding:0;border:none;background:transparent;" />
-  </div>
-
-  <!-- v1.3 Collapsible Virtual Touchpad -->
-  <div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;">
-      <span style="font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.65);">Touchpad Mouse</span>
-      <button onclick="togglePad()" id="pad-toggle" style="padding:6px 12px;border-radius:99px;font-size:12px;">Apri</button>
-    </div>
-    <div id="pad-wrap" style="display:none;flex-direction:column;gap:8px;">
-      <div id="touchpad" style="height:150px;border-radius:16px;background:rgba(0,0,0,.42);border:1px dashed rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.45);font-size:12px;touch-action:none;user-select:none;">
-        Trascina per muovere · Tocca per click
+  <main>
+    <!-- TAB 1: TELECOMANDO -->
+    <section class="pane active" id="pane-remote">
+      <div class="card dpad">
+        <div></div>
+        <button onclick="send('nav_up')" aria-label="Su">▲</button>
+        <div></div>
+        <button onclick="send('nav_left')" aria-label="Sinistra">◀</button>
+        <button class="ok" onclick="send('select')">OK</button>
+        <button onclick="send('nav_right')" aria-label="Destra">▶</button>
+        <div></div>
+        <button onclick="send('nav_down')" aria-label="Giù">▼</button>
+        <div></div>
       </div>
+
       <div class="row">
-        <button onclick="send('mouse_click')" style="padding:10px 8px;font-size:13px;">Click Sx</button>
-        <button onclick="send('mouse_right_click')" style="padding:10px 8px;font-size:13px;">Click Dx</button>
+        <button onclick="send('back')">← Indietro</button>
+        <button onclick="send('home')">⌂ Home</button>
+        <button onclick="send('play_pause')">⏯ Play</button>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="sec" style="margin-bottom:0;">
+          <span>Volume TV</span>
+          <span style="font-family:ui-monospace,monospace;font-size:13px;color:#fff;" id="vol-label">50%</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <button onclick="send('volume_mute')" id="mute-btn" style="padding:10px 13px;border-radius:12px;font-size:13px;">Muto</button>
+          <input id="vol-slider" type="range" min="0" max="100" step="2" value="50" oninput="onVolSlide(this.value)" />
+        </div>
+        <div id="sinks-row" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+      </div>
+
+      <div class="row-2">
+        <button onclick="send('open_control_center')">⚙ Controllo</button>
+        <button onclick="send('open_search')">⇄ App Switcher</button>
+      </div>
+    </section>
+
+    <!-- TAB 2: MOUSE & TESTO -->
+    <section class="pane" id="pane-mouse">
+      <div id="touchpad">
+        <span style="font-size:22px;opacity:.6;">◎</span>
+        <span>Trascina per muovere il cursore</span>
+        <span style="font-size:11px;opacity:.7;">Tocca per click sinistro</span>
+      </div>
+
+      <div class="row">
+        <button onclick="send('mouse_click')">Click SX</button>
+        <button onclick="send('mouse_right_click')">Click DX</button>
         <div style="display:flex;gap:6px;">
-          <button onclick="send('mouse_scroll','up')" style="flex:1;padding:10px 4px;font-size:13px;">↑</button>
-          <button onclick="send('mouse_scroll','down')" style="flex:1;padding:10px 4px;font-size:13px;">↓</button>
+          <button onclick="send('mouse_scroll','up')" style="flex:1;padding:12px 4px;">↑</button>
+          <button onclick="send('mouse_scroll','down')" style="flex:1;padding:12px 4px;">↓</button>
         </div>
       </div>
-    </div>
-  </div>
 
-  <div class="row-2">
-    <button onclick="send('open_search')">⇄ App Switcher</button>
-    <button onclick="send('open_casaos')">CasaOS</button>
-  </div>
+      <div class="card">
+        <div class="sec"><span>Tastiera Rapida TV</span></div>
+        <form class="text-form" onsubmit="sendText(event)">
+          <input id="txt" type="text" placeholder="Scrivi su YouTube, Jellyfin o ricerca..." autocomplete="off" />
+          <button type="submit" style="padding:11px 16px;background:#fff;color:#000;border-color:#fff;">Invia</button>
+        </form>
+      </div>
+    </section>
 
-  <form class="glass text-form" onsubmit="sendText(event)">
-    <input id="txt" type="text" placeholder="Scrivi testo su HomeTV o YouTube..." autocomplete="off" />
-    <button type="submit" style="padding:10px 16px;background:#fff;color:#000;">Invia</button>
-  </form>
+    <!-- TAB 3: APP & MEDIA -->
+    <section class="pane" id="pane-apps">
+      <div class="card" id="np-box" style="display:none;">
+        <div class="sec" style="margin-bottom:4px;"><span id="np-player" style="color:#7dd3fc;">In riproduzione</span></div>
+        <div style="font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="np-title"></div>
+        <div style="font-size:12px;color:rgba(255,255,255,.6);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:10px;" id="np-artist"></div>
+        <div class="row">
+          <button onclick="send('media_prev')" style="padding:10px 6px;">⏮</button>
+          <button onclick="send('play_pause')" style="padding:10px 6px;background:#fff;color:#000;">⏯</button>
+          <button onclick="send('media_next')" style="padding:10px 6px;">⏭</button>
+        </div>
+      </div>
 
-  <div class="sec">Avvio Rapido App</div>
-  <div class="glass apps" id="apps"></div>
-  <div id="err"></div>
+      <div class="card">
+        <div class="sec"><span>Avvio Rapido App</span></div>
+        <div class="apps" id="apps"></div>
+      </div>
+
+      <div class="card">
+        <div class="sec"><span>Transmission (:9091)</span></div>
+        <div class="row">
+          <button onclick="send('transmission_pause_all')" style="padding:10px 6px;font-size:12px;">⏸ Pausa</button>
+          <button onclick="send('transmission_resume_all')" style="padding:10px 6px;font-size:12px;">▶ Riprendi</button>
+          <button onclick="send('transmission_toggle_alt_speed')" style="padding:10px 6px;font-size:12px;">🐢 Limite</button>
+        </div>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="sec" style="margin-bottom:0;">
+          <span>Display · <span id="bri-label" style="color:#fff;">100%</span></span>
+          <button onclick="toggleNight()" id="night-btn" style="padding:5px 11px;border-radius:99px;font-size:11px;">🌙 Notte: Off</button>
+        </div>
+        <input id="bri-slider" type="range" min="35" max="100" step="5" value="100" oninput="onBriSlide(this.value)" style="accent-color:#fbbf24;" />
+      </div>
+
+      <div class="row-2">
+        <button onclick="send('open_casaos')">CasaOS</button>
+        <button onclick="send('open_screensaver')">Salvaschermo</button>
+      </div>
+    </section>
+
+    <div id="err"></div>
+  </main>
+
+  <nav class="tabs" role="tablist" aria-label="Sezioni Telecomando">
+    <button id="tab-remote" class="active" onclick="switchTab('remote')" role="tab" aria-selected="true">
+      <span class="ic">🎮</span><span>Telecomando</span>
+    </button>
+    <button id="tab-mouse" onclick="switchTab('mouse')" role="tab" aria-selected="false">
+      <span class="ic">🖱</span><span>Mouse &amp; Testo</span>
+    </button>
+    <button id="tab-apps" onclick="switchTab('apps')" role="tab" aria-selected="false">
+      <span class="ic">▦</span><span>App &amp; Media</span>
+    </button>
+  </nav>
 
 <script>
-// Prevent pinch-zoom and double-tap zoom on iOS Safari & Android Chrome
+// Lock pinch-zoom and double-tap zoom on iOS Safari & Android Chrome
 document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
 document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
 document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
@@ -1051,6 +1105,15 @@ document.addEventListener('touchend', (e) => {
   }
   lastTapEnd = now;
 }, { passive: false });
+
+function switchTab(id) {
+  ['remote', 'mouse', 'apps'].forEach(k => {
+    document.getElementById('pane-' + k).classList.toggle('active', k === id);
+    const tb = document.getElementById('tab-' + k);
+    tb.classList.toggle('active', k === id);
+    tb.setAttribute('aria-selected', k === id ? 'true' : 'false');
+  });
+}
 
 const params = new URLSearchParams(location.search);
 let pin = params.get('pin') || localStorage.getItem('hometv_remote_pin') || '';
@@ -1088,14 +1151,6 @@ async function toggleNight() {
   await send('night_mode_toggle');
 }
 
-function togglePad() {
-  const wrap = document.getElementById('pad-wrap');
-  const btn = document.getElementById('pad-toggle');
-  const open = wrap.style.display === 'none';
-  wrap.style.display = open ? 'flex' : 'none';
-  btn.textContent = open ? 'Chiudi' : 'Apri';
-}
-
 (function initTouchpad() {
   const pad = document.getElementById('touchpad');
   if (!pad) return;
@@ -1112,12 +1167,12 @@ function togglePad() {
   }, { passive: true });
   pad.addEventListener('touchmove', (e) => {
     const t = e.touches[0];
-    const dx = (t.clientX - lastX) * 1.9;
-    const dy = (t.clientY - lastY) * 1.9;
+    const dx = (t.clientX - lastX) * 2.0;
+    const dy = (t.clientY - lastY) * 2.0;
     lastX = t.clientX; lastY = t.clientY;
     if (Math.abs(dx) > 1 || Math.abs(dy) > 1) moved = true;
     accX += dx; accY += dy;
-    if (!moveTimer) moveTimer = setTimeout(flush, 45);
+    if (!moveTimer) moveTimer = setTimeout(flush, 42);
   }, { passive: true });
   pad.addEventListener('touchend', () => {
     if (!moved) send('mouse_click');
@@ -1138,11 +1193,7 @@ async function api(path, opts = {}) {
     throw new Error('PIN richiesto');
   }
   let data = null;
-  try {
-    data = await res.json();
-  } catch (_) {
-    data = null;
-  }
+  try { data = await res.json(); } catch (_) { data = null; }
   if (!res.ok) {
     const msg = (data && (data.error || data.message)) || ('Errore HTTP ' + res.status);
     throw new Error(msg);
@@ -1154,12 +1205,8 @@ async function send(action, value) {
   try {
     document.getElementById('err').textContent = '';
     const data = await api('/api/command', { method: 'POST', body: JSON.stringify({ action, value }) });
-    if (data && data.target) {
-      updateTargetBadge(data.target === 'external' ? 'external' : 'launcher');
-    }
-    if (data && data.ok === false && data.error) {
-      document.getElementById('err').textContent = data.error;
-    }
+    if (data && data.target) updateTargetBadge(data.target === 'external' ? 'external' : 'launcher');
+    if (data && data.ok === false && data.error) document.getElementById('err').textContent = data.error;
   } catch (e) {
     document.getElementById('err').textContent = e.message || 'Errore connessione';
   }
@@ -1187,7 +1234,7 @@ async function loadState() {
       (data.audio.sinks || []).forEach(s => {
         const sb = document.createElement('button');
         sb.textContent = s.label;
-        sb.style.cssText = 'padding:5px 10px;border-radius:99px;font-size:11px;' + (s.is_default ? 'background:#fff;color:#000;' : '');
+        sb.style.cssText = 'padding:5px 10px;border-radius:99px;font-size:11px;' + (s.is_default ? 'background:#fff;color:#000;border-color:#fff;' : '');
         sb.onclick = () => send('set_audio_sink', s.name).then(loadState);
         sinksRow.appendChild(sb);
       });

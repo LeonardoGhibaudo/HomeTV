@@ -125,6 +125,7 @@ export interface DesktopImportInput {
 export type AddModalTab = "store" | "desktop" | "manual";
 
 export type WallpaperPresetId =
+  | "slate"
   | "tokyo"
   | "kyoto-neon"
   | "fuji-aurora"
@@ -140,6 +141,7 @@ export type StartupStyle = "gemini_tvos" | "minimal";
 export type ScreensaverStyle = "aerial" | "dynamic" | "minimal" | "dashboard";
 export type ScreensaverDateFormat = "long" | "compact" | "numeric";
 export type AnimationIntensity = "full" | "balanced" | "minimal";
+export type UiLanguage = "en" | "it";
 export type GridDensity = "compact" | "comfortable" | "large";
 
 export interface AppSettings {
@@ -200,17 +202,29 @@ export interface AppSettings {
   ui_zoom: number;
   keep_alive_on_close: boolean;
   global_shortcuts_enabled: boolean;
+  transmission_enabled: boolean;
+  transmission_url: string;
+  transmission_username: string;
+  transmission_password: string;
+  seerr_enabled: boolean;
+  seerr_url: string;
+  seerr_api_key: string;
+  show_media_widget: boolean;
+  screensaver_show_media: boolean;
+  media_notifications_enabled: boolean;
+  jellyfin_tv_mode: boolean;
+  language: UiLanguage;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  wallpaper_preset: "tokyo",
+  wallpaper_preset: "slate",
   custom_wallpaper_url: undefined,
   wallpaper_dim: 32,
   show_clock: true,
   clock_depth_effect: true,
   clock_24h: true,
-  clock_style: "depth",
-  glass_quality: "ultra",
+  clock_style: "compact",
+  glass_quality: "performance",
   accent_mode: "auto",
   custom_accent: "#38BDF8",
   show_top_shelf: true,
@@ -218,7 +232,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   show_card_labels: true,
   show_hints_bar: true,
   startup_animation: true,
-  startup_style: "gemini_tvos",
+  startup_style: "minimal",
   start_fullscreen: true,
   casaos_port: 80,
   casaos_host: "127.0.0.1",
@@ -226,12 +240,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   casaos_username: "",
   casaos_password: "",
   casaos_token: "",
-  casaos_refresh_interval_secs: 15,
+  casaos_refresh_interval_secs: 30,
   animations_enabled: true,
-  animation_intensity: "full",
+  animation_intensity: "balanced",
   reduced_effects: false,
   grid_density: "comfortable",
-  card_parallax_tilt: true,
+  card_parallax_tilt: false,
   launch_transition: true,
   screensaver_enabled: true,
   screensaver_idle_minutes: 5,
@@ -241,7 +255,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   screensaver_show_insights: true,
   screensaver_show_services: true,
   telemetry_interval_secs: 5,
-  status_poll_interval_secs: 20,
+  status_poll_interval_secs: 30,
   app_order: [],
   hidden_app_ids: [],
   auto_check_updates: true,
@@ -256,10 +270,22 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ui_sounds_volume: 45,
   onboarding_completed: false,
   ram_watchdog_enabled: true,
-  ram_watchdog_threshold: 85,
+  ram_watchdog_threshold: 80,
   ui_zoom: 100,
   keep_alive_on_close: true,
   global_shortcuts_enabled: true,
+  transmission_enabled: true,
+  transmission_url: "http://127.0.0.1:9091",
+  transmission_username: "",
+  transmission_password: "",
+  seerr_enabled: true,
+  seerr_url: "http://127.0.0.1:5055",
+  seerr_api_key: "",
+  show_media_widget: true,
+  screensaver_show_media: true,
+  media_notifications_enabled: true,
+  jellyfin_tv_mode: true,
+  language: "en",
 };
 
 export interface WallpaperPresetMeta {
@@ -273,6 +299,15 @@ export interface WallpaperPresetMeta {
 }
 
 export const WALLPAPER_PRESETS: WallpaperPresetMeta[] = [
+  {
+    id: "slate",
+    name: "Cinema Slate (Consigliato)",
+    subtitle: "Sfondo solido + tinta dinamica · 0 MB RAM",
+    preview:
+      "radial-gradient(ellipse 70% 60% at 20% 25%, rgba(56,189,248,0.22), #0b0d12 72%)",
+    imageSrc: "",
+    supportsDepth: false,
+  },
   {
     id: "tokyo",
     name: "Tokyo Twilight",
@@ -675,11 +710,84 @@ export interface NowPlayingState {
   player: string;
 }
 
-export type OverlayKind = "control_center" | "switcher" | "volume_hud";
+export type OverlayKind = "control_center" | "switcher" | "volume_hud" | "toast";
 
 export interface OverlayShowEvent {
   kind: OverlayKind;
   audio?: AudioState;
+  toast_title?: string;
+  toast_subtitle?: string;
+  toast_kind?: string;
+  ui_zoom?: number;
+}
+
+export interface TransmissionTorrent {
+  id: number;
+  name: string;
+  percent_done: number;
+  status: "downloading" | "seeding" | "paused" | "checking" | "queued" | string;
+  rate_download_bps: number;
+  rate_upload_bps: number;
+  eta_secs: number;
+  total_size_bytes: number;
+  error?: string;
+}
+
+export interface TransmissionSummary {
+  connected: boolean;
+  url: string;
+  active_downloads: number;
+  seeding_count: number;
+  paused_count: number;
+  total_download_bps: number;
+  total_upload_bps: number;
+  alt_speed_enabled: boolean;
+  torrents: TransmissionTorrent[];
+  error?: string;
+}
+
+export interface SeerrRequestItem {
+  id: number;
+  title: string;
+  media_type: "movie" | "tv" | string;
+  status_label: string;
+  status_code: number;
+  requested_by: string;
+  created_at: string;
+}
+
+export interface SeerrSummary {
+  connected: boolean;
+  url: string;
+  pending_count: number;
+  available_count: number;
+  requests: SeerrRequestItem[];
+  error?: string;
+}
+
+export interface MediaPipelineSnapshot {
+  transmission: TransmissionSummary;
+  seerr: SeerrSummary;
+  fetched_at_ms: number;
+}
+
+export interface MediaNotificationEvent {
+  kind: string;
+  title: string;
+  subtitle: string;
+}
+
+export interface DiscoveredService {
+  reachable: boolean;
+  url: string;
+  needs_auth: boolean;
+  detail: string;
+}
+
+export interface MediaDiscoveryResult {
+  jellyfin: DiscoveredService;
+  transmission: DiscoveredService;
+  seerr: DiscoveredService;
 }
 
 export const SMART_TV_USER_AGENT =

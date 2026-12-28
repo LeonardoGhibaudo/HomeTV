@@ -6,7 +6,9 @@ import { CasaOSScreen } from "./components/CasaOSScreen";
 import { ControlCenter } from "./components/ControlCenter";
 import { DepthBackdrop } from "./components/DepthBackdrop";
 import { GlobalVolumeHud } from "./components/GlobalVolumeHud";
+import { HomeMediaWidget } from "./components/HomeMediaWidget";
 import { LaunchTransition } from "./components/LaunchTransition";
+import { MediaPipelineModal } from "./components/MediaPipelineModal";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { ScreenSaver } from "./components/ScreenSaver";
 import { SettingsModal, SettingsTab } from "./components/SettingsModal";
@@ -28,6 +30,7 @@ import {
   getAudioState,
   getCasaosOverview,
   getJellyfinShelf,
+  getMediaPipeline,
   getRecentApps,
   getRemoteStatus,
   getRunningApps,
@@ -47,6 +50,7 @@ import {
   toggleFullscreen,
 } from "./lib/tauri";
 import { configureUiSounds, playUiSound } from "./lib/sound";
+import { t } from "./lib/i18n";
 import {
   ActiveSurface,
   AddModalTab,
@@ -63,6 +67,8 @@ import {
   JellyfinMediaItem,
   JellyfinShelfData,
   LaunchTransitionState,
+  MediaNotificationEvent,
+  MediaPipelineSnapshot,
   NewAppInput,
   RecentAppEntry,
   RemoteCommandPayload,
@@ -149,7 +155,11 @@ export const App: React.FC = () => {
   const [modalInitialSearchQuery, setModalInitialSearchQuery] = useState("");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isCasaosOpen, setIsCasaosOpen] = useState(false);
+  const [isMediaModalOpen, setIsMediaModalOpen] = useState(false);
   const [isControlCenterOpen, setIsControlCenterOpen] = useState(false);
+  const [mediaPipeline, setMediaPipeline] =
+    useState<MediaPipelineSnapshot | null>(null);
+  const [mediaPipelineLoading, setMediaPipelineLoading] = useState(false);
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
   const [isScreenSaverOpen, setIsScreenSaverOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] =
@@ -496,6 +506,104 @@ export const App: React.FC = () => {
     refreshInsights,
   ]);
 
+  const refreshMediaPipeline = useCallback(async (force = false) => {
+    setMediaPipelineLoading(true);
+    try {
+      const next = await getMediaPipeline(force);
+      setMediaPipeline(next);
+    } catch {
+      // Non-fatal media pipeline error
+    } finally {
+      setMediaPipelineLoading(false);
+    }
+  }, []);
+
+  // Visibility-aware light polling for Transmission (:9091) & Seerr (:5055)
+  useEffect(() => {
+    const enabled = settings.transmission_enabled || settings.seerr_enabled;
+    const needed =
+      enabled &&
+      (settings.show_media_widget || isMediaModalOpen || isScreenSaverOpen);
+    if (!needed) {
+      if (!enabled) setMediaPipeline(null);
+      return;
+    }
+
+    let active = true;
+    let timerId: number | null = null;
+    const intervalMs = isMediaModalOpen ? 8000 : 18000;
+
+    const poll = () => {
+      if (!active || document.hidden) return;
+      void refreshMediaPipeline(false);
+    };
+
+    const startPolling = () => {
+      if (timerId !== null) window.clearInterval(timerId);
+      if (document.hidden) {
+        timerId = null;
+        return;
+      }
+      poll();
+      timerId = window.setInterval(poll, intervalMs);
+    };
+
+    const onVis = () => {
+      if (document.hidden) {
+        if (timerId !== null) {
+          window.clearInterval(timerId);
+          timerId = null;
+        }
+      } else {
+        startPolling();
+      }
+    };
+
+    startPolling();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      active = false;
+      if (timerId !== null) window.clearInterval(timerId);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [
+    settings.transmission_enabled,
+    settings.seerr_enabled,
+    settings.show_media_widget,
+    settings.transmission_url,
+    settings.seerr_url,
+    settings.seerr_api_key,
+    isMediaModalOpen,
+    isScreenSaverOpen,
+    refreshMediaPipeline,
+  ]);
+
+  // Listen to background Transmission / Seerr completion notifications while main window is focused
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<MediaNotificationEvent>("hometv://media-notification", (ev) => {
+          if (cancelled) return;
+          const p = ev.payload;
+          showToast(`${p.title} · ${p.subtitle}`);
+          playUiSound("select");
+          void refreshMediaPipeline(true);
+        })
+      )
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [showToast, refreshMediaPipeline]);
+
   // One-shot telemetry fetch when AppSwitcher opens (zero idle polling)
   useEffect(() => {
     if (isSwitcherOpen) {
@@ -646,7 +754,10 @@ export const App: React.FC = () => {
         ? "screensaver"
         : launchState.phase !== "idle"
           ? "launch"
-          : isAddModalOpen || isSettingsOpen || isOnboardingOpen
+          : isAddModalOpen ||
+              isSettingsOpen ||
+              isOnboardingOpen ||
+              isMediaModalOpen
             ? "modal"
             : isCasaosOpen
               ? "casaos"
@@ -795,6 +906,16 @@ export const App: React.FC = () => {
     setIsControlCenterOpen(false);
     setIsSwitcherOpen(false);
     setSettingsInitialTab("system");
+    setIsSettingsOpen(true);
+  }, []);
+
+  const handleOpenServicesSettings = useCallback(() => {
+    setIsAddModalOpen(false);
+    setIsCasaosOpen(false);
+    setIsControlCenterOpen(false);
+    setIsSwitcherOpen(false);
+    setIsMediaModalOpen(false);
+    setSettingsInitialTab("casaos");
     setIsSettingsOpen(true);
   }, []);
 
@@ -1259,12 +1380,9 @@ export const App: React.FC = () => {
           handleOpenStore();
           break;
         case 3:
-          handleOpenManualAdd();
-          break;
-        case 4:
           handleOpenSettings();
           break;
-        case 5:
+        case 4:
           handleOpenControlCenter();
           break;
       }
@@ -1273,7 +1391,6 @@ export const App: React.FC = () => {
       handleOpenSearch,
       handleOpenCasaos,
       handleOpenStore,
-      handleOpenManualAdd,
       handleOpenSettings,
       handleOpenControlCenter,
     ]
@@ -1284,6 +1401,8 @@ export const App: React.FC = () => {
       dismissLaunchTransition();
     } else if (isSettingsOpen) {
       setIsSettingsOpen(false);
+    } else if (isMediaModalOpen) {
+      setIsMediaModalOpen(false);
     } else if (isAddModalOpen) {
       setIsAddModalOpen(false);
       setModalInitialSearchQuery("");
@@ -1303,6 +1422,7 @@ export const App: React.FC = () => {
     launchState.phase,
     dismissLaunchTransition,
     isSettingsOpen,
+    isMediaModalOpen,
     isAddModalOpen,
     isCasaosOpen,
     isSwitcherOpen,
@@ -1422,6 +1542,7 @@ export const App: React.FC = () => {
 
   const handleReturnHome = useCallback(() => {
     setIsSettingsOpen(false);
+    setIsMediaModalOpen(false);
     setIsAddModalOpen(false);
     setModalInitialSearchQuery("");
     setIsCasaosOpen(false);
@@ -1438,7 +1559,7 @@ export const App: React.FC = () => {
       setIsControlCenterOpen(false);
       setIsSwitcherOpen(false);
       setVolumeHudVisible(false);
-      void focusRunningApp(entry.pid, entry.name)
+      void focusRunningApp(entry.pid, entry.name, entry.app_id)
         .then((msg) => showToast(msg))
         .catch((err) => showToast(String(err), true));
     },
@@ -1658,7 +1779,7 @@ export const App: React.FC = () => {
     itemCount: totalItems,
     columns,
     hasTopShelf: settings.show_top_shelf,
-    topbarCount: 6,
+    topbarCount: 5,
     focusedIndex,
     setFocusedIndex,
     focusZone,
@@ -1742,6 +1863,7 @@ export const App: React.FC = () => {
     isCasaosOpen ||
     isAddModalOpen ||
     isSettingsOpen ||
+    isMediaModalOpen ||
     (isOnboardingOpen && splashPhase === "done") ||
     isScreenSaverOpen;
 
@@ -1751,8 +1873,14 @@ export const App: React.FC = () => {
     !isCasaosOpen &&
     !isAddModalOpen &&
     !isSettingsOpen &&
+    !isMediaModalOpen &&
     !(isOnboardingOpen && splashPhase === "done") &&
     !isScreenSaverOpen;
+
+  const showTopRightMediaWidget = Boolean(
+    settings.show_media_widget &&
+      (settings.transmission_enabled || settings.seerr_enabled)
+  );
 
   const showDockedRamWarning = Boolean(
     ramWarning && !isCasaosOpen && !isScreenSaverOpen && splashPhase === "done"
@@ -1778,6 +1906,7 @@ export const App: React.FC = () => {
         effectiveCssWidth={effectiveCssWidth}
         reducedEffects={settings.reduced_effects}
         animationIntensity={settings.animation_intensity}
+        hideHeroClock={showTopRightMediaWidget}
       />
 
       {/* Main Launcher Shell (scales gently during LaunchTransition) */}
@@ -1792,17 +1921,19 @@ export const App: React.FC = () => {
           opacity: isLaunchingScaleDown ? 0.3 : 1,
         }}
       >
-        {/* Top Liquid Glass Status Capsule & 6-Pill Navigation */}
+        {/* Top Liquid Glass Status Capsule & 5-Pill Navigation */}
         <StatusBar
           status={status}
           gamepadConnected={gamepadConnected}
           effectiveCssWidth={effectiveCssWidth}
           showCompactClock={
-            settings.show_clock && settings.clock_style === "compact"
+            settings.show_clock &&
+            (settings.clock_style === "compact" || showTopRightMediaWidget)
           }
           showClock={settings.show_clock}
           showTopShelf={settings.show_top_shelf}
           clock24h={settings.clock_24h}
+          language={settings.language}
           casaosOnline={status.casaos_online}
           updateVersion={
             updateInfo?.update_available ? updateInfo.latest_version : null
@@ -1819,7 +1950,7 @@ export const App: React.FC = () => {
           onFocusTopbarItem={handleFocusTopbarItem}
         />
 
-        {/* Top Shelf: Selected App Highlight */}
+        {/* Top Shelf: Selected App Highlight + Top-Right Expanded Transmission & Seerr Widget */}
         {settings.show_top_shelf && (
           <TopShelf
             selectedApp={selectedApp}
@@ -1829,7 +1960,26 @@ export const App: React.FC = () => {
             animationsEnabled={settings.animations_enabled}
             reducedEffects={settings.reduced_effects}
             casaosOnline={status.casaos_online}
+            language={settings.language}
             jellyfinShelf={jellyfinShelf}
+            rightWidget={
+              showTopRightMediaWidget ? (
+                <HomeMediaWidget
+                  snapshot={mediaPipeline}
+                  transmissionEnabled={settings.transmission_enabled}
+                  seerrEnabled={settings.seerr_enabled}
+                  language={settings.language}
+                  onRefresh={() => void refreshMediaPipeline(true)}
+                  onOpenFullModal={() => {
+                    playUiSound("select");
+                    setIsMediaModalOpen(true);
+                    void refreshMediaPipeline(true);
+                  }}
+                  onOpenConnectSetup={handleOpenServicesSettings}
+                  onNotify={showToast}
+                />
+              ) : null
+            }
             onFocusZone={handleFocusTopShelf}
             onLaunchSelected={handleActivateGrid}
             onLaunchJellyfinItem={handleLaunchJellyfinItem}
@@ -1873,6 +2023,7 @@ export const App: React.FC = () => {
               index={visibleApps.length}
               isFocused={focusZone === "grid" && isAddTileFocused}
               showLabel={settings.show_card_labels}
+              label={t(settings.language, "addApp")}
               animationsEnabled={settings.animations_enabled}
               animationIntensity={settings.animation_intensity}
               reducedEffects={settings.reduced_effects}
@@ -1941,20 +2092,17 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Subtle Bottom Hints */}
+        {/* Subtle Simplified Bottom Hints */}
         {settings.show_hints_bar && (
-          <footer className="relative z-20 flex items-center justify-between gap-3 px-6 sm:px-8 lg:px-14 py-2 text-[11px] text-white/55 whitespace-nowrap overflow-hidden bg-gradient-to-t from-[#05070e]/90 via-[#05070e]/60 to-transparent">
-            <div className="flex items-center gap-x-3 lg:gap-x-4 min-w-0 overflow-hidden">
-              <span className="shrink-0">↑↓←→ / Stick: Naviga</span>
-              <span className="shrink-0">Invio / Pad A: Avvia</span>
-              <span className="shrink-0">Home: Torna Home</span>
-              <span className="shrink-0">C / F9: Controllo Globale</span>
-              <span className="shrink-0">/ / F10: Switcher</span>
-              <span className="shrink-0">Vol± / M: Audio</span>
-              <span className="shrink-0">Ctrl±: Zoom ({settings.ui_zoom}%)</span>
-              <span className="shrink-0">S: Impostazioni</span>
+          <footer className="relative z-20 flex items-center justify-between gap-3 px-6 sm:px-8 lg:px-14 py-2 text-[11px] text-white/50 whitespace-nowrap overflow-hidden bg-gradient-to-t from-[#0b0d12]/95 via-[#0b0d12]/70 to-transparent">
+            <div className="flex items-center gap-x-4 min-w-0 overflow-hidden">
+              <span className="shrink-0">{t(settings.language, "navHint")}</span>
+              <span className="shrink-0">{t(settings.language, "launchHint")}</span>
+              <span className="shrink-0">{t(settings.language, "controlHint")}</span>
+              <span className="shrink-0">{t(settings.language, "switcherHint")}</span>
+              <span className="shrink-0">{t(settings.language, "settingsHint")}</span>
             </div>
-            <span className="shrink-0">F11: Schermo intero</span>
+            <span className="shrink-0">Zoom {settings.ui_zoom}% · F11</span>
           </footer>
         )}
       </div>
@@ -2030,9 +2178,20 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Unified Store / .desktop Importer / Manual Add Modal, Settings Modal & Onboarding */}
-      {(isAddModalOpen || isSettingsOpen || (isOnboardingOpen && splashPhase === "done")) && (
+      {/* Unified Store / .desktop Importer / Manual Add Modal, Settings Modal, Media Pipeline & Onboarding */}
+      {(isAddModalOpen ||
+        isSettingsOpen ||
+        isMediaModalOpen ||
+        (isOnboardingOpen && splashPhase === "done")) && (
         <div ref={modalOverlayRef}>
+          <MediaPipelineModal
+            isOpen={isMediaModalOpen}
+            snapshot={mediaPipeline}
+            loading={mediaPipelineLoading}
+            onRefresh={() => void refreshMediaPipeline(true)}
+            onClose={() => setIsMediaModalOpen(false)}
+            onNotify={showToast}
+          />
           <AddAppModal
             isOpen={isAddModalOpen}
             initialTab={modalInitialTab}
@@ -2101,6 +2260,8 @@ export const App: React.FC = () => {
         settings={settings}
         status={status}
         insights={insights}
+        mediaPipeline={mediaPipeline}
+        showMedia={settings.screensaver_show_media}
         onExit={handleDismissScreenSaver}
       />
 

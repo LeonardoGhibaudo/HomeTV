@@ -28,6 +28,7 @@ pub enum OverlayKind {
     ControlCenter,
     Switcher,
     VolumeHud,
+    Toast,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -35,11 +36,18 @@ pub struct OverlayShowEvent {
     pub kind: OverlayKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toast_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toast_subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toast_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_zoom: Option<u16>,
 }
 
 /// Computes floating overlay window geometry `(x, y, width, height)` for the target monitor size
-/// so Control Center, App Switcher, and Volume HUD float cleanly over YouTube / Jellyfin without
-/// hiding the entire video.
+/// so Control Center, App Switcher, Volume HUD, and Global Toasts float cleanly over YouTube / Jellyfin.
 pub fn compute_overlay_geometry(
     kind: OverlayKind,
     screen_w: u32,
@@ -66,6 +74,13 @@ pub fn compute_overlay_geometry(
             let w = 520u32.min(sw.saturating_sub(48));
             let h = 92u32;
             let x = ((sw.saturating_sub(w)) / 2) as i32;
+            let y = 24i32;
+            (x, y, w, h)
+        }
+        OverlayKind::Toast => {
+            let w = 440u32.min(sw.saturating_sub(48));
+            let h = 92u32;
+            let x = (sw.saturating_sub(w + 24)) as i32;
             let y = 24i32;
             (x, y, w, h)
         }
@@ -287,74 +302,239 @@ pub fn parse_wmctrl_window_for_pid(stdout: &str, target_pid: u32) -> Option<Stri
     None
 }
 
-/// Focuses the X11 window of a running app by PID (or name fallback) on Linux.
-pub fn focus_running_app_blocking(pid: u32, app_name_hint: Option<&str>) -> Result<String, String> {
+/// Parses `wmctrl -lx` output to find a window ID whose `WM_CLASS` matches `class_needle`
+/// (e.g. `hometv-youtube-tv` stamped via Chromium `--class=hometv-<app_id>`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn parse_wmctrl_lx_window_for_class(stdout: &str, class_needle: &str) -> Option<String> {
+    let needle = class_needle.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    for line in stdout.lines() {
+        let mut parts = line.split_whitespace();
+        let win_id = parts.next()?;
+        let _desktop = parts.next()?;
+        let wm_class = parts.next()?.to_ascii_lowercase();
+        if wm_class == needle
+            || wm_class.starts_with(&format!("{needle}."))
+            || wm_class.ends_with(&format!(".{needle}"))
+            || wm_class.contains(&needle)
+        {
+            return Some(win_id.to_string());
+        }
+    }
+    None
+}
+
+/// Finds an already-open X11 window ID for a HomeTV app by:
+/// 1) `WM_CLASS` (`hometv-<app_id>` via `wmctrl -lx` / `xdotool search --classname`),
+/// 2) PID (`wmctrl -l -p` / `xdotool search --pid`),
+/// 3) Window title hint (`wmctrl -l`).
+pub fn find_window_for_app_blocking(
+    app_id: Option<&str>,
+    pid: Option<u32>,
+    app_name_hint: Option<&str>,
+) -> Option<String> {
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (pid, app_name_hint);
-        return Ok("Focus app supportato sull'host Linux X11.".to_string());
+        let _ = (app_id, pid, app_name_hint);
+        None
     }
 
     #[cfg(target_os = "linux")]
     {
-        if find_in_path("wmctrl").is_some() {
-            if let Ok(out) = crate::system::system_command("wmctrl").args(["-l", "-p"]).output() {
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                if let Some(wid) = parse_wmctrl_window_for_pid(&stdout, pid) {
-                    let ok = crate::system::system_command("wmctrl")
-                        .args(["-i", "-a", &wid])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false);
-                    if ok {
-                        return Ok("Finestra portata in primo piano.".to_string());
+        let display = std::env::var("DISPLAY")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| ":0".to_string());
+
+        // 1. Primary: match isolated Chromium WM_CLASS (`hometv-<app_id>`)
+        if let Some(id) = app_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let clean_id: String = id
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+                .collect();
+            let class_name = format!("hometv-{clean_id}");
+
+            if find_in_path("wmctrl").is_some() {
+                if let Ok(out) = crate::system::system_command("wmctrl")
+                    .env("DISPLAY", &display)
+                    .arg("-lx")
+                    .output()
+                {
+                    if let Some(wid) = parse_wmctrl_lx_window_for_class(
+                        &String::from_utf8_lossy(&out.stdout),
+                        &class_name,
+                    ) {
+                        return Some(wid);
+                    }
+                }
+            }
+
+            if find_in_path("xdotool").is_some() {
+                if let Ok(out) = crate::system::system_command("xdotool")
+                    .env("DISPLAY", &display)
+                    .args(["search", "--classname", &class_name])
+                    .output()
+                {
+                    if let Some(wid) = String::from_utf8_lossy(&out.stdout)
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty())
+                    {
+                        return Some(wid.to_string());
                     }
                 }
             }
         }
 
-        if find_in_path("xdotool").is_some() {
-            let pid_s = pid.to_string();
-            if let Ok(out) = crate::system::system_command("xdotool")
-                .args(["search", "--pid", &pid_s])
-                .output()
-            {
-                if let Some(wid) = String::from_utf8_lossy(&out.stdout).lines().next() {
-                    let wid = wid.trim();
-                    if !wid.is_empty() {
-                        let ok = crate::system::system_command("xdotool")
-                            .args(["windowactivate", "--sync", wid])
-                            .stdin(Stdio::null())
-                            .stdout(Stdio::null())
-                            .stderr(Stdio::null())
-                            .status()
-                            .map(|s| s.success())
-                            .unwrap_or(false);
-                        if ok {
-                            return Ok("Finestra attivata.".to_string());
+        // 2. Secondary: match by PID
+        if let Some(p) = pid.filter(|&p| p > 0) {
+            if find_in_path("wmctrl").is_some() {
+                if let Ok(out) = crate::system::system_command("wmctrl")
+                    .env("DISPLAY", &display)
+                    .args(["-l", "-p"])
+                    .output()
+                {
+                    if let Some(wid) =
+                        parse_wmctrl_window_for_pid(&String::from_utf8_lossy(&out.stdout), p)
+                    {
+                        return Some(wid);
+                    }
+                }
+            }
+            if find_in_path("xdotool").is_some() {
+                let pid_s = p.to_string();
+                if let Ok(out) = crate::system::system_command("xdotool")
+                    .env("DISPLAY", &display)
+                    .args(["search", "--pid", &pid_s])
+                    .output()
+                {
+                    if let Some(wid) = String::from_utf8_lossy(&out.stdout)
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty())
+                    {
+                        return Some(wid.to_string());
+                    }
+                }
+            }
+        }
+
+        // 3. Fallback: match by window title hint (ignoring HomeTV itself)
+        if let Some(hint) = app_name_hint.map(str::trim).filter(|s| s.len() >= 3) {
+            let hint_low = hint.to_ascii_lowercase();
+            if find_in_path("wmctrl").is_some() {
+                if let Ok(out) = crate::system::system_command("wmctrl")
+                    .env("DISPLAY", &display)
+                    .arg("-l")
+                    .output()
+                {
+                    for line in String::from_utf8_lossy(&out.stdout).lines() {
+                        let low = line.to_ascii_lowercase();
+                        if low.contains(&hint_low) && !low.contains("hometv") {
+                            if let Some(wid) = line.split_whitespace().next() {
+                                return Some(wid.to_string());
+                            }
                         }
                     }
                 }
             }
         }
 
-        if let Some(hint) = app_name_hint.map(str::trim).filter(|s| !s.is_empty()) {
-            if find_in_path("wmctrl").is_some() {
-                let _ = crate::system::system_command("wmctrl")
-                    .args(["-a", hint])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-                return Ok(format!("Passaggio a {hint}..."));
+        None
+    }
+}
+
+/// Focuses the X11 window of a running app by WM_CLASS (`app_id`), PID, or title hint on Linux.
+pub fn focus_running_app_blocking(
+    pid: u32,
+    app_id: Option<&str>,
+    app_name_hint: Option<&str>,
+) -> Result<String, String> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, app_id, app_name_hint);
+        return Ok("Focus app supportato sull'host Linux X11.".to_string());
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(wid) = find_window_for_app_blocking(app_id, Some(pid), app_name_hint) {
+            if restore_external_window_focus(&wid) {
+                return Ok(format!(
+                    "Passaggio a {}...",
+                    app_name_hint.unwrap_or("app attiva")
+                ));
             }
         }
 
-        Err("Installa 'wmctrl' o 'xdotool' su Linux per passare istantaneamente tra finestre aperte.".to_string())
+        Err(
+            "Finestra non trovata (assicurati che 'wmctrl' o 'xdotool' siano installati su Debian)."
+                .to_string(),
+        )
     }
+}
+
+/// Merges tracked running apps with live X11 windows matching `WM_CLASS=hometv-<app_id>`
+/// so even if Chromium delegated to a background browser PID, open apps remain visible in App Switcher.
+pub fn list_live_running_apps(
+    registry: &RunningAppRegistry,
+    known_apps: &[crate::apps::AppEntry],
+) -> Vec<RunningAppEntry> {
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut entries = registry.list();
+
+    #[cfg(target_os = "linux")]
+    {
+        if find_in_path("wmctrl").is_some() {
+            let display = std::env::var("DISPLAY")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| ":0".to_string());
+            if let Ok(out) = crate::system::system_command("wmctrl")
+                .env("DISPLAY", &display)
+                .arg("-lx")
+                .output()
+            {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                for app in known_apps {
+                    if entries.iter().any(|e| e.app_id == app.id) {
+                        continue;
+                    }
+                    let clean_id: String = app
+                        .id
+                        .chars()
+                        .map(|c| {
+                            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                                c
+                            } else {
+                                '-'
+                            }
+                        })
+                        .collect();
+                    let class_name = format!("hometv-{clean_id}");
+                    if parse_wmctrl_lx_window_for_class(&stdout, &class_name).is_some() {
+                        entries.push(RunningAppEntry {
+                            pid: 0,
+                            app_id: app.id.clone(),
+                            name: app.name.clone(),
+                            icon: app.icon.clone(),
+                            accent: app.accent.clone(),
+                            started_at_ms: 0,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = known_apps;
+    }
+
+    entries
 }
 
 /// Gracefully closes a running app launched by HomeTV via SIGTERM.
@@ -710,5 +890,28 @@ mod tests {
         assert_eq!(vh, 92);
         assert_eq!(vx, (1280 - 520) / 2);
         assert_eq!(vy, 24);
+
+        let (tx, ty, tw, th) = compute_overlay_geometry(OverlayKind::Toast, 1920, 1080);
+        assert_eq!(tw, 440);
+        assert_eq!(th, 92);
+        assert_eq!(tx, 1920 - 440 - 24);
+        assert_eq!(ty, 24);
+    }
+
+    #[test]
+    fn parse_wmctrl_lx_window_for_class_matches_isolated_chromium_app() {
+        let sample = "0x01200003  0 hometv-youtube-tv.Chromium  casaos YouTube TV\n0x01400007  0 hometv-jellyfin.Chromium    casaos Jellyfin\n";
+        assert_eq!(
+            parse_wmctrl_lx_window_for_class(sample, "hometv-youtube-tv").as_deref(),
+            Some("0x01200003")
+        );
+        assert_eq!(
+            parse_wmctrl_lx_window_for_class(sample, "hometv-jellyfin").as_deref(),
+            Some("0x01400007")
+        );
+        assert_eq!(
+            parse_wmctrl_lx_window_for_class(sample, "hometv-missing"),
+            None
+        );
     }
 }

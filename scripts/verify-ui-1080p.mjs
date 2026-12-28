@@ -437,6 +437,7 @@ function makeSettings(overrides = {}) {
     ui_zoom: 100,
     keep_alive_on_close: true,
     global_shortcuts_enabled: true,
+    show_media_widget: false,
     ...overrides,
   };
 }
@@ -1073,7 +1074,7 @@ async function run() {
 
       // Verify Jellyfin TopShelf is present on card 0 (Jellyfin)
       const hasJellyfinShelf = await cdp.evaluate(
-        `document.body.innerText.toLowerCase().includes("continua a guardare") || document.body.innerText.toLowerCase().includes("aggiunti di recente")`
+        `document.body.innerText.toLowerCase().includes("continua a guardare") || document.body.innerText.toLowerCase().includes("aggiunti di recente") || document.body.innerText.toLowerCase().includes("continue watching") || document.body.innerText.toLowerCase().includes("recently added")`
       );
       if (!hasJellyfinShelf) {
         failures.push(`[${label}] Jellyfin TopShelf did not render when Jellyfin card was focused`);
@@ -1117,6 +1118,39 @@ async function run() {
       "home-compact-150",
       await cdp.evaluate("window.__hometvVerify.checkControlsClippedOrTruncated('header', false)")
     );
+
+    // Expanded Top-Right Media Widget (Transmission + Seerr) check at 100% and 150% zoom
+    for (const mwZoom of [100, 150]) {
+      const mwLabel = `home-media-widget-${mwZoom}`;
+      await loadWithSettings({
+        ui_zoom: mwZoom,
+        wallpaper_preset: "slate",
+        clock_style: "compact",
+        show_media_widget: true,
+        transmission_enabled: true,
+        seerr_enabled: true,
+      });
+      await sleep(300);
+      const widgetPresent = await cdp.evaluate(
+        `Boolean(document.querySelector('[data-home-media-widget]'))`
+      );
+      if (!widgetPresent) {
+        failures.push(`[${mwLabel}] Top-Right HomeMediaWidget did not render`);
+      }
+      record(mwLabel, await cdp.evaluate("window.__hometvVerify.checkRootOverflow()"));
+      record(mwLabel, await cdp.evaluate("window.__hometvVerify.checkSiblingOverlaps()"));
+      record(
+        mwLabel,
+        await cdp.evaluate("window.__hometvVerify.checkControlsClippedOrTruncated('header', false)")
+      );
+      record(
+        mwLabel,
+        await cdp.evaluate(
+          "window.__hometvVerify.checkControlsClippedOrTruncated('section[aria-label=\"Top Shelf\"]', false)"
+        )
+      );
+      await cdp.screenshot(path.join(screenshotDir, `${mwLabel}.png`));
+    }
 
     // Prepare 150% zoom baseline for all overlays/modals/screensaver
     await loadWithSettings({ ui_zoom: 150 });

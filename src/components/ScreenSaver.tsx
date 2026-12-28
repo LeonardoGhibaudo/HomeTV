@@ -4,6 +4,7 @@ import {
   AppSettings,
   CasaServiceStatus,
   DEFAULT_SETTINGS,
+  MediaPipelineSnapshot,
   ScreensaverDateFormat,
   ScreensaverStyle,
   SystemInsights,
@@ -17,6 +18,8 @@ export interface ScreenSaverProps {
   status?: SystemStatus;
   systemStatus?: SystemStatus;
   insights: SystemInsights | null;
+  mediaPipeline?: MediaPipelineSnapshot | null;
+  showMedia?: boolean;
   wallpaperUrl?: string;
   screensaverStyle?: ScreensaverStyle;
   showClock?: boolean;
@@ -163,6 +166,8 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
     status,
     systemStatus,
     insights,
+    mediaPipeline,
+    showMedia,
     wallpaperUrl,
     screensaverStyle,
     showClock,
@@ -210,6 +215,8 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
       showInsights ?? effectiveSettings.screensaver_show_insights ?? true;
     const resolvedShowServices =
       showServices ?? effectiveSettings.screensaver_show_services ?? true;
+    const resolvedShowMedia =
+      showMedia ?? effectiveSettings.screensaver_show_media ?? true;
     const resolvedDateFormat: ScreensaverDateFormat =
       dateFormat ?? effectiveSettings.screensaver_date_format ?? "long";
     const resolvedClock24h = clock24h ?? effectiveSettings.clock_24h ?? true;
@@ -258,7 +265,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
       wallpaperUrl ||
       (isCustom
         ? effectiveSettings.custom_wallpaper_url || FALLBACK_WALLPAPER_SRC
-        : displayedPreset.imageSrc);
+        : displayedPreset.imageSrc || FALLBACK_WALLPAPER_SRC);
     const resolvedSrc =
       failedSrc === primarySrc ? FALLBACK_WALLPAPER_SRC : primarySrc;
 
@@ -444,6 +451,114 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
 
     const formattedTime = formatClock(now, resolvedClock24h);
     const formattedDate = formatDate(now, resolvedDateFormat);
+
+    const tx = mediaPipeline?.transmission;
+    const seerr = mediaPipeline?.seerr;
+    const hasMediaPipelineData =
+      resolvedShowMedia &&
+      Boolean(
+        (tx &&
+          tx.connected &&
+          (tx.torrents.length > 0 || tx.active_downloads > 0)) ||
+          (seerr && seerr.connected && seerr.requests.length > 0)
+      );
+
+    const mediaPipelineCard = hasMediaPipelineData ? (
+      <section
+        aria-label="Download Transmission e Richieste Seerr"
+        className="liquid-glass-modal rounded-[24px] p-3.5 sm:p-4 grid grid-cols-1 lg:grid-cols-2 gap-3.5"
+      >
+        {/* Transmission Summary */}
+        <div className="space-y-2 min-w-0">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="uppercase tracking-[0.18em] text-amber-200/90 font-semibold">
+              Transmission{" "}
+              {tx?.connected ? `· ${tx.active_downloads} attivi` : ""}
+            </span>
+            {tx?.connected && (
+              <span className="font-mono text-emerald-200">
+                ↓ {formatBytesPerSec(tx.total_download_bps)}
+                {tx.alt_speed_enabled ? " · 🐢" : ""}
+              </span>
+            )}
+          </div>
+          {tx?.connected && tx.torrents.length > 0 ? (
+            <div className="space-y-1.5">
+              {tx.torrents.slice(0, 2).map((t) => (
+                <div
+                  key={t.id}
+                  className="rounded-xl bg-white/[0.05] border border-white/10 px-3 py-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-white/95 truncate font-medium">
+                      {t.name}
+                    </span>
+                    <span className="font-mono text-[11px] text-white/75 shrink-0">
+                      {t.percent_done.toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1 rounded-full bg-white/12 overflow-hidden">
+                    <div
+                      className="h-full w-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 origin-left"
+                      style={{
+                        transform: `scaleX(${Math.max(0.02, Math.min(1, t.percent_done / 100))})`,
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-xs text-white/50">
+              Nessun download attivo
+            </div>
+          )}
+        </div>
+
+        {/* Seerr Latest Requests */}
+        <div className="space-y-2 min-w-0">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="uppercase tracking-[0.18em] text-violet-200/90 font-semibold">
+              Seerr · Ultime Richieste
+            </span>
+            {seerr?.connected && (
+              <span className="font-mono text-white/60">
+                {seerr.available_count} pronti · {seerr.pending_count} in attesa
+              </span>
+            )}
+          </div>
+          {seerr?.connected && seerr.requests.length > 0 ? (
+            <div className="space-y-1.5">
+              {seerr.requests.slice(0, 2).map((r) => (
+                <div
+                  key={r.id}
+                  className="rounded-xl bg-white/[0.05] border border-white/10 px-3 py-1.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="text-white/95 truncate font-medium">
+                    {r.title}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                      r.status_code === 5
+                        ? "bg-emerald-500/20 text-emerald-200"
+                        : r.status_code === 4
+                          ? "bg-sky-500/20 text-sky-200"
+                          : "bg-amber-500/20 text-amber-200"
+                    }`}
+                  >
+                    {r.status_label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-xs text-white/50">
+              Nessuna richiesta recente
+            </div>
+          )}
+        </div>
+      </section>
+    ) : null;
 
     const statusPill = (
       <div className="liquid-glass-pill inline-flex items-center gap-3 px-4 py-2 rounded-full text-xs text-white/90">
@@ -789,6 +904,7 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
               </div>
 
               <div className="flex flex-col gap-3 min-h-0">
+                {mediaPipelineCard}
                 {(resolvedShowInsights || resolvedShowServices) && (
                   <div
                     className={`grid gap-3.5 lg:gap-4 ${
@@ -883,6 +999,34 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
 
               {/* Bottom Floating Dynamic Telemetry & Services Dock */}
               <div className="flex flex-col gap-2.5 shrink-0">
+                {hasMediaPipelineData && (
+                  <div className="liquid-glass-pill rounded-2xl px-4 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                      <span className="font-semibold text-amber-100 shrink-0">
+                        Transmission:
+                      </span>
+                      <span className="text-white/85 truncate">
+                        {tx?.connected && tx.torrents.length > 0
+                          ? `${tx.torrents[0].name} (${tx.torrents[0].percent_done.toFixed(0)}%) · ↓ ${formatBytesPerSec(tx.total_download_bps)}`
+                          : tx?.connected
+                            ? `${tx.torrents.length} torrent`
+                            : "Offline"}
+                      </span>
+                    </div>
+                    {seerr?.connected && seerr.requests.length > 0 && (
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-2 h-2 rounded-full bg-violet-400 shrink-0" />
+                        <span className="font-semibold text-violet-200 shrink-0">
+                          Seerr:
+                        </span>
+                        <span className="text-white/85 truncate">
+                          {seerr.requests[0].title} ({seerr.requests[0].status_label})
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {(resolvedShowInsights || resolvedShowServices) && (
                   <div className="liquid-glass-modal rounded-[24px] p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
                     {resolvedShowInsights && (
@@ -1122,7 +1266,8 @@ export const ScreenSaver: React.FC<ScreenSaverProps> = React.memo(
                 </div>
               </div>
 
-              <div className="flex-1 min-h-0 flex flex-col justify-center py-2">
+              <div className="flex-1 min-h-0 flex flex-col justify-center gap-3.5 py-2">
+                {mediaPipelineCard}
                 {resolvedShowInsights || resolvedShowServices ? (
                   <div
                     className={`grid gap-4 ${
