@@ -1103,12 +1103,35 @@ fn sync_remote_for_handle(
                     tr_action,
                     None,
                 ) {
-                    ensure_and_show_overlay_toast(
-                        &cmd_handle,
-                        "Transmission".to_string(),
-                        msg,
-                        Some("download_complete".to_string()),
+                    // Brief settle delay so transmission-daemon commits torrent state, then push fresh snapshot to Home + ScreenSaver
+                    std::thread::sleep(Duration::from_millis(320));
+                    let fresh = fetch_media_pipeline_blocking(
+                        &cmd_state.media_pipeline_cache,
+                        &cfg,
+                        true,
                     );
+                    if let Some(main_win) = cmd_handle.get_webview_window("main") {
+                        let _ = main_win.emit("hometv://media-pipeline-updated", &fresh);
+                    }
+                    if cmd_state.launcher_focused.load(Ordering::SeqCst) {
+                        if let Some(main_win) = cmd_handle.get_webview_window("main") {
+                            let _ = main_win.emit(
+                                "hometv://media-notification",
+                                &media_pipeline::MediaNotificationEvent {
+                                    kind: "transmission".to_string(),
+                                    title: "Transmission".to_string(),
+                                    subtitle: msg,
+                                },
+                            );
+                        }
+                    } else {
+                        ensure_and_show_overlay_toast(
+                            &cmd_handle,
+                            "Transmission".to_string(),
+                            msg,
+                            Some("download_complete".to_string()),
+                        );
+                    }
                 }
                 return;
             }

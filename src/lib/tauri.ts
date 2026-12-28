@@ -2270,7 +2270,7 @@ export async function checkForUpdate(force = false): Promise<UpdateInfo> {
   if (isTauriRuntime()) {
     return invoke<UpdateInfo>("check_for_update", { force });
   }
-  const currentVersion = "1.4.0";
+  const currentVersion = "1.4.1";
   const mockOverrides = getPreviewMockOverrides();
   if (mockOverrides.updateVersion !== undefined) {
     const mockedLatest = mockOverrides.updateVersion || currentVersion;

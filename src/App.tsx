@@ -578,29 +578,44 @@ export const App: React.FC = () => {
     refreshMediaPipeline,
   ]);
 
-  // Listen to background Transmission / Seerr completion notifications while main window is focused
+  // Listen to background Transmission / Seerr notifications & instant Phone Remote pipeline updates
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    let unlisten: (() => void) | null = null;
+    let unlistenNotif: (() => void) | null = null;
+    let unlistenSnap: (() => void) | null = null;
     let cancelled = false;
     import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen<MediaNotificationEvent>("hometv://media-notification", (ev) => {
-          if (cancelled) return;
-          const p = ev.payload;
-          showToast(`${p.title} · ${p.subtitle}`);
-          playUiSound("select");
-          void refreshMediaPipeline(true);
-        })
-      )
-      .then((fn) => {
-        if (cancelled) fn();
-        else unlisten = fn;
+      .then(async ({ listen }) => {
+        const u1 = await listen<MediaNotificationEvent>(
+          "hometv://media-notification",
+          (ev) => {
+            if (cancelled) return;
+            const p = ev.payload;
+            showToast(`${p.title} · ${p.subtitle}`);
+            playUiSound("select");
+            void refreshMediaPipeline(true);
+          }
+        );
+        const u2 = await listen<MediaPipelineSnapshot>(
+          "hometv://media-pipeline-updated",
+          (ev) => {
+            if (cancelled) return;
+            setMediaPipeline(ev.payload);
+          }
+        );
+        if (cancelled) {
+          u1();
+          u2();
+        } else {
+          unlistenNotif = u1;
+          unlistenSnap = u2;
+        }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
-      unlisten?.();
+      unlistenNotif?.();
+      unlistenSnap?.();
     };
   }, [showToast, refreshMediaPipeline]);
 
